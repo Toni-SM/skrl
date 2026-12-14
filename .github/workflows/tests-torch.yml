@@ -344,10 +344,11 @@ jobs:
         pytest tests/envs/wrappers/torch/test_mani_skill_envs.py
     - name: Run tests (Playground)
       # MuJoCo Playground >= 1.0.0 requires Python >= 3.12 (not tested with the minimum requirements)
+      # Note: MuJoCo Playground pins some dependencies (e.g.: warp-lang, torch) which may be downgraded
       # MuJoCo Playground is not supported on Windows (it imports the POSIX-only 'fcntl' module)
       if: runner.os != 'Windows'
       run: |
-        python -m pip install --quiet git+https://github.com/google-deepmind/mujoco_playground.git
+        python -m pip install --quiet "playground>=1.0.0"
         python -m pip list
         pytest tests/envs/wrappers/torch/test_playground_envs.py
 

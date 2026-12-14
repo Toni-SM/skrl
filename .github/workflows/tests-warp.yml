@@ -46,13 +46,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -85,7 +85,7 @@ jobs:
           tests/trainers/warp
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: warp-minimum-components.html
         path: warp-minimum-components-*.html
@@ -97,13 +97,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -138,13 +138,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -187,7 +187,7 @@ jobs:
           tests/utils/framework/warp
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: warp-minimum-utils.html
         path: warp-minimum-utils-*.html
@@ -203,13 +203,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -242,7 +242,7 @@ jobs:
           tests/trainers/warp
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: warp-latest-components.html
         path: warp-latest-components-*.html
@@ -254,13 +254,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -303,13 +303,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -352,7 +352,7 @@ jobs:
           tests/utils/framework/warp
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: warp-latest-utils.html
         path: warp-latest-utils-*.html

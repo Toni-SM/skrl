@@ -127,8 +127,6 @@ class Agent(ABC):
         self.tracking_data = collections.defaultdict(list)
         self.write_interval = 0  # resolved from the experiment configuration in `init()`
 
-        self._track_rewards = collections.deque(maxlen=100)
-        self._track_timesteps = collections.deque(maxlen=100)
         self._cumulative_rewards = None
         self._cumulative_timesteps = None
 
@@ -263,8 +261,6 @@ class Agent(ABC):
             else:
                 self.writer.add_scalar(tag=k, value=np.mean(v), timestep=timestep)
         # reset data containers
-        self._track_rewards.clear()
-        self._track_timesteps.clear()
         self.tracking_data.clear()
 
     def write_checkpoint(self, *, timestep: int, timesteps: int) -> None:
@@ -372,8 +368,14 @@ class Agent(ABC):
             if finished_episodes.numel():
 
                 # storage cumulative rewards and timesteps
-                self._track_rewards.extend(self._cumulative_rewards[finished_episodes].tolist())
-                self._track_timesteps.extend(self._cumulative_timesteps[finished_episodes].tolist())
+                track_rewards = self._cumulative_rewards[finished_episodes].reshape(-1).tolist()
+                track_timesteps = self._cumulative_timesteps[finished_episodes].reshape(-1).tolist()
+                self.tracking_data["Reward / Total reward (max)"].extend(track_rewards)
+                self.tracking_data["Reward / Total reward (min)"].extend(track_rewards)
+                self.tracking_data["Reward / Total reward (mean)"].extend(track_rewards)
+                self.tracking_data["Episode / Total timesteps (max)"].extend(track_timesteps)
+                self.tracking_data["Episode / Total timesteps (min)"].extend(track_timesteps)
+                self.tracking_data["Episode / Total timesteps (mean)"].extend(track_timesteps)
 
                 # reset the cumulative rewards and timesteps
                 self._cumulative_rewards[finished_episodes] = 0
@@ -383,18 +385,6 @@ class Agent(ABC):
             self.tracking_data["Reward / Instantaneous reward (max)"].append(torch.max(rewards).item())
             self.tracking_data["Reward / Instantaneous reward (min)"].append(torch.min(rewards).item())
             self.tracking_data["Reward / Instantaneous reward (mean)"].append(torch.mean(rewards).item())
-
-            if len(self._track_rewards):
-                track_rewards = np.array(self._track_rewards)
-                track_timesteps = np.array(self._track_timesteps)
-
-                self.tracking_data["Reward / Total reward (max)"].append(np.max(track_rewards))
-                self.tracking_data["Reward / Total reward (min)"].append(np.min(track_rewards))
-                self.tracking_data["Reward / Total reward (mean)"].append(np.mean(track_rewards))
-
-                self.tracking_data["Episode / Total timesteps (max)"].append(np.max(track_timesteps))
-                self.tracking_data["Episode / Total timesteps (min)"].append(np.min(track_timesteps))
-                self.tracking_data["Episode / Total timesteps (mean)"].append(np.mean(track_timesteps))
 
     def enable_training_mode(self, enabled: bool = True, *, apply_to_models: bool = False) -> None:
         """Set the training mode of the agent: enabled (training) or disabled (evaluation).

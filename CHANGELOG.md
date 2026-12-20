@@ -2,6 +2,11 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+### Fixed
+- Fix the mean of the total reward and episode timesteps tracking data (and the best checkpoint selection)
+  being computed over per-timestep running means instead of the finished episodes
+
 ## [2.1.2] - 2026-11-14
 ### Changed
 - Annotate tensors/arrays and devices with per-framework `Tensor` and `Device` type aliases

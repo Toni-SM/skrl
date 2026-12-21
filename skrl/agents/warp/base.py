@@ -129,6 +129,7 @@ class Agent(ABC):
 
         self._cumulative_rewards = None
         self._cumulative_timesteps = None
+        self._episode_stats = {}  # (count, sum, min, max) of the episodes finished in the write interval
 
         # checkpoint
         self.checkpoint_modules = {}
@@ -241,6 +242,26 @@ class Agent(ABC):
         """
         self.tracking_data[tag].append(value)
 
+    def _track_finished_episodes(self, returns: np.ndarray, lengths: np.ndarray) -> None:
+        """Update the aggregates of the episodes that finished in the current write interval.
+
+        The aggregates (count, sum, minimum and maximum) keep the memory use independent of the number of episodes.
+
+        :param returns: Cumulative rewards of the finished episodes.
+        :param lengths: Timesteps of the finished episodes.
+        """
+        for tag, values in (("Reward / Total reward", returns), ("Episode / Total timesteps", lengths)):
+            values = np.asarray(values, dtype=np.float64).reshape(-1)
+            count, total, low, high = self._episode_stats.get(tag, (0, 0.0, float("inf"), float("-inf")))
+            count += values.size
+            total += float(values.sum())
+            low = min(low, float(values.min()))
+            high = max(high, float(values.max()))
+            self._episode_stats[tag] = (count, total, low, high)
+            self.tracking_data[f"{tag} (max)"] = [high]
+            self.tracking_data[f"{tag} (min)"] = [low]
+            self.tracking_data[f"{tag} (mean)"] = [total / count]
+
     def write_tracking_data(self, *, timestep: int, timesteps: int) -> None:
         """Write tracking data to TensorBoard.
 
@@ -256,6 +277,7 @@ class Agent(ABC):
                 self.writer.add_scalar(tag=k, value=np.mean(v), timestep=timestep)
         # reset data containers
         self.tracking_data.clear()
+        self._episode_stats.clear()
 
     def write_checkpoint(self, *, timestep: int, timesteps: int) -> None:
         """Write checkpoint (modules) to persistent storage.
@@ -353,14 +375,10 @@ class Agent(ABC):
             if finished_episodes.size:
 
                 # storage cumulative rewards and timesteps
-                track_rewards = self._cumulative_rewards[finished_episodes].reshape(-1).tolist()
-                track_timesteps = self._cumulative_timesteps[finished_episodes].reshape(-1).tolist()
-                self.tracking_data["Reward / Total reward (max)"].extend(track_rewards)
-                self.tracking_data["Reward / Total reward (min)"].extend(track_rewards)
-                self.tracking_data["Reward / Total reward (mean)"].extend(track_rewards)
-                self.tracking_data["Episode / Total timesteps (max)"].extend(track_timesteps)
-                self.tracking_data["Episode / Total timesteps (min)"].extend(track_timesteps)
-                self.tracking_data["Episode / Total timesteps (mean)"].extend(track_timesteps)
+                self._track_finished_episodes(
+                    self._cumulative_rewards[finished_episodes],
+                    self._cumulative_timesteps[finished_episodes],
+                )
 
                 # reset the cumulative rewards and timesteps
                 self._cumulative_rewards[finished_episodes] = 0

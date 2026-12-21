@@ -1,5 +1,6 @@
 import pytest
 
+import numpy as np
 import warp as wp
 
 from skrl.agents.warp.base import Agent, AgentCfg, ExperimentCfg
@@ -75,3 +76,50 @@ def test_total_tracking_data_is_per_episode(tmp_path):
     assert data["Reward / Total reward (max)"] == [10.0, 10.0]
     assert data["Episode / Total timesteps (min)"] == [1.0, 10.0]
     assert data["Episode / Total timesteps (max)"] == [10.0, 10.0]
+
+
+def test_aggregates_match_direct_computation(tmp_path):
+    # Random episodes in 3 write intervals. The reference keeps every finished episode.
+    num_envs, intervals = 6, 3
+    rng = np.random.default_rng(0)
+    all_rewards = rng.integers(0, 8, size=(intervals * TIMESTEPS, num_envs)) / 4  # exact in float32
+    all_done = rng.random((intervals * TIMESTEPS, num_envs)) < 0.3
+    cfg = AgentCfg()
+    cfg.experiment = ExperimentCfg(directory=str(tmp_path), write_interval=TIMESTEPS, checkpoint_interval=0)
+    agent = _Agent(cfg=cfg, models={})
+    agent.init()
+    agent.writer = _Writer()
+    returns, lengths = np.zeros(num_envs), np.zeros(num_envs)
+    expected = {"returns": [], "lengths": []}
+    for timestep in range(intervals * TIMESTEPS):
+        if timestep % TIMESTEPS == 0:
+            expected["returns"].append([])
+            expected["lengths"].append([])
+        returns += all_rewards[timestep]
+        lengths += 1
+        for env in np.flatnonzero(all_done[timestep]):
+            expected["returns"][-1].append(returns[env])
+            expected["lengths"][-1].append(lengths[env])
+            returns[env] = lengths[env] = 0
+        r = all_rewards[timestep].reshape(-1, 1)
+        d = all_done[timestep].reshape(-1, 1)
+        agent.record_transition(
+            observations=None,
+            states=None,
+            actions=None,
+            rewards=wp.array(r, dtype=wp.float32, device="cpu"),
+            terminated=wp.array(d, dtype=wp.bool, device="cpu"),
+            truncated=wp.array(np.zeros_like(d), dtype=wp.bool, device="cpu"),
+            next_observations=None,
+            next_states=None,
+            infos={},
+            timestep=timestep,
+            timesteps=intervals * TIMESTEPS,
+        )
+        agent.post_interaction(timestep=timestep, timesteps=intervals * TIMESTEPS)
+    data = agent.writer.data
+    for tag, key in (("Reward / Total reward", "returns"), ("Episode / Total timesteps", "lengths")):
+        assert all(len(values) for values in expected[key])
+        assert data[f"{tag} (mean)"] == pytest.approx([np.mean(v) for v in expected[key]], abs=1e-6)
+        assert data[f"{tag} (min)"] == [np.min(v) for v in expected[key]]
+        assert data[f"{tag} (max)"] == [np.max(v) for v in expected[key]]

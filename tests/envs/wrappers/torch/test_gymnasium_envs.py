@@ -37,12 +37,15 @@ def test_env(capsys: pytest.CaptureFixture):
     for _ in range(2):
         observation, info = env.reset()
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
         assert isinstance(info, Mapping)
         assert state is None
+        assert final_observation is observation and final_state is None
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
             assert isinstance(reward, torch.Tensor) and reward.shape == torch.Size([num_envs, 1])
@@ -50,6 +53,8 @@ def test_env(capsys: pytest.CaptureFixture):
             assert isinstance(truncated, torch.Tensor) and truncated.shape == torch.Size([num_envs, 1])
             assert isinstance(info, Mapping)
             assert state is None
+            # no episode ended: the final observations/states are the current ones
+            assert final_observation is observation and final_state is None
 
     env.close()
 
@@ -89,12 +94,15 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
         state = env.state()
         observation, info = env.reset()  # edge case: vectorized environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
         assert isinstance(info, Mapping)
         assert state is None
+        assert final_observation is observation and final_state is None
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
             assert isinstance(reward, torch.Tensor) and reward.shape == torch.Size([num_envs, 1])
@@ -102,5 +110,7 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
             assert isinstance(truncated, torch.Tensor) and truncated.shape == torch.Size([num_envs, 1])
             assert isinstance(info, Mapping)
             assert state is None
+            # no episode ended: the final observations/states are the current ones
+            assert final_observation is observation and final_state is None
 
     env.close()

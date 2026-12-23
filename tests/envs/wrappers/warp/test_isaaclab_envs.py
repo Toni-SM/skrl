@@ -173,15 +173,18 @@ def test_env(capsys: pytest.CaptureFixture, num_states: int):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, wp.array) and observation.shape == (num_envs, 4)
         assert isinstance(info, Mapping)
         if num_states:
             assert isinstance(state, wp.array) and state.shape == (num_envs, num_states)
         else:
             assert state is None
+        assert final_observation is observation and final_state is state
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, wp.array) and observation.shape == (num_envs, 4)
             assert isinstance(reward, wp.array) and reward.shape == (num_envs, 1)
@@ -192,6 +195,8 @@ def test_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(state, wp.array) and state.shape == (num_envs, num_states)
             else:
                 assert state is None
+            # no episode ended: the final observations/states are the current ones
+            assert final_observation is observation and final_state is state
 
     env.close()
 
@@ -235,6 +240,7 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, Mapping)
         assert isinstance(state, Mapping)
         assert isinstance(info, Mapping)
@@ -244,9 +250,11 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(state[agent], wp.array) and state[agent].shape == (num_envs, num_states)
             else:
                 assert state[agent] is None
+            assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, Mapping)
             assert isinstance(state, Mapping)
@@ -263,5 +271,7 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(reward[agent], wp.array) and reward[agent].shape == (num_envs, 1)
                 assert isinstance(terminated[agent], wp.array) and terminated[agent].shape == (num_envs, 1)
                 assert isinstance(truncated[agent], wp.array) and truncated[agent].shape == (num_envs, 1)
+                # no episode ended: the final observations/states are the current ones
+                assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
 
     env.close()

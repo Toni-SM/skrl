@@ -133,6 +133,8 @@ class SingleAgentEnv:
         self.action_space = action_space
         self.num_envs = num_envs
         self.num_agents = 1
+        self._states = None
+        self._final = None
         if self._ml_framework == "torch":
             self.device = config.torch.parse_device(device)
         elif self._ml_framework == "jax":
@@ -175,6 +177,9 @@ class SingleAgentEnv:
             rewards = np.random.random((self.num_envs,))
             terminated = np.random.random((self.num_envs,)) < self._probability
             truncated = np.random.random((self.num_envs,)) < self._probability
+        self._states = self._sample_states()
+        # final values are the negated next values, so that agent mocks can check that they were forwarded
+        self._final = (_negate(observations), _negate(self._states))
 
         return (
             observations,
@@ -184,17 +189,25 @@ class SingleAgentEnv:
             {},
         )
 
-    def state(self):
+    def _sample_states(self):
         if self.state_space is None:
             return None
         return _sample_flattened_space(
             space=self.state_space, num_envs=self.num_envs, device=self.device, ml_framework=self._ml_framework
         )
 
+    def state(self):
+        return self._states
+
+    def final(self):
+        return self._final
+
     def reset(self):
         observations = _sample_flattened_space(
             space=self.observation_space, num_envs=self.num_envs, device=self.device, ml_framework=self._ml_framework
         )
+        self._states = self._sample_states()
+        self._final = (observations, self._states)
         return observations, {}
 
     def render(self, *args, **kwargs):
@@ -221,6 +234,8 @@ class MultiAgentEnv:
         self.num_agents = self.max_num_agents
         self.possible_agents = sorted(self.observation_spaces.keys())
         self.agents = self.possible_agents
+        self._states = {uid: None for uid in self.possible_agents}
+        self._final = None
         if self._ml_framework == "torch":
             from skrl.envs.wrappers.torch import MultiAgentEnvWrapper
 
@@ -289,6 +304,12 @@ class MultiAgentEnv:
             rewards = np.random.random((self.num_envs,))
             terminated = np.random.random((self.num_envs,)) < self._probability
             truncated = np.random.random((self.num_envs,)) < self._probability
+        self._states = self._sample_states()
+        # final values are the negated next values, so that agent mocks can check that they were forwarded
+        self._final = (
+            {uid: _negate(value) for uid, value in observations.items()},
+            {uid: _negate(value) for uid, value in self._states.items()},
+        )
 
         return (
             observations,
@@ -298,17 +319,25 @@ class MultiAgentEnv:
             {},
         )
 
-    def state(self):
+    def _sample_states(self):
         if self.state_spaces is None:
             return {uid: None for uid in self.possible_agents}
         return _sample_flattened_spaces(
             spaces=self.state_spaces, num_envs=self.num_envs, device=self.device, ml_framework=self._ml_framework
         )
 
+    def state(self):
+        return self._states
+
+    def final(self):
+        return self._final
+
     def reset(self):
         observations = _sample_flattened_spaces(
             spaces=self.observation_spaces, num_envs=self.num_envs, device=self.device, ml_framework=self._ml_framework
         )
+        self._states = self._sample_states()
+        self._final = (observations, self._states)
         return observations, {}
 
     def render(self, *args, **kwargs):
@@ -316,6 +345,32 @@ class MultiAgentEnv:
 
     def close(self, *args, **kwargs):
         pass
+
+
+def _to_numpy(x):
+    if hasattr(x, "detach"):  # torch
+        return x.detach().cpu().numpy()
+    if hasattr(x, "numpy"):  # warp
+        return x.numpy()
+    return np.asarray(x)  # jax
+
+
+def _negate(x):
+    if x is None:
+        return None
+    if type(x).__module__.startswith("warp"):
+        import warp as wp
+
+        return wp.array(-x.numpy(), dtype=x.dtype, device=x.device)
+    return -x
+
+
+def _check_final_value(*, final, next):
+    """Check that the final value is the one the mock environments provide for the next value (its negation)."""
+    if next is None:
+        assert final is None, "Final value is not None"
+    else:
+        np.testing.assert_array_equal(_to_numpy(final), -_to_numpy(next))
 
 
 class _AgentMock:
@@ -372,6 +427,8 @@ class _AgentMock:
         rewards,
         next_observations,
         next_states,
+        final_observations,
+        final_states,
         terminated,
         truncated,
         infos,
@@ -395,6 +452,18 @@ class _AgentMock:
             _check_flattened_space(
                 sample=next_states, space=self.state_space, num_envs=self.num_envs, ml_framework=self._ml_framework
             )
+        _check_flattened_space(
+            sample=final_observations,
+            space=self.observation_space,
+            num_envs=self.num_envs,
+            ml_framework=self._ml_framework,
+        )
+        if final_states is not None:
+            _check_flattened_space(
+                sample=final_states, space=self.state_space, num_envs=self.num_envs, ml_framework=self._ml_framework
+            )
+        _check_final_value(final=final_observations, next=next_observations)
+        _check_final_value(final=final_states, next=next_states)
         _check_flattened_space(
             sample=actions, space=self.action_space, num_envs=self.num_envs, ml_framework=self._ml_framework
         )
@@ -477,6 +546,8 @@ class _MultiAgentMock:
         rewards,
         next_observations,
         next_states,
+        final_observations,
+        final_states,
         terminated,
         truncated,
         infos,
@@ -498,6 +569,18 @@ class _MultiAgentMock:
         _check_flattened_spaces(
             sample=next_states, spaces=self.state_spaces, num_envs=self.num_envs, ml_framework=self._ml_framework
         )
+        _check_flattened_spaces(
+            sample=final_observations,
+            spaces=self.observation_spaces,
+            num_envs=self.num_envs,
+            ml_framework=self._ml_framework,
+        )
+        _check_flattened_spaces(
+            sample=final_states, spaces=self.state_spaces, num_envs=self.num_envs, ml_framework=self._ml_framework
+        )
+        for uid in self.possible_agents:
+            _check_final_value(final=final_observations[uid], next=next_observations[uid])
+            _check_final_value(final=final_states[uid], next=next_states[uid])
         _check_flattened_spaces(
             sample=actions, spaces=self.action_spaces, num_envs=self.num_envs, ml_framework=self._ml_framework
         )

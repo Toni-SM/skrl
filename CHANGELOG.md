@@ -3,9 +3,10 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
-### Added
+### Changed (breaking changes)
 - Add the `final` method to environment wrappers to get the observations and states with which the last transitions
-  ended (before the auto-reset of environments, if any)
+  ended (before the auto-reset of environments, if any). Trainers forward them to the agents' and multi-agents'
+  `record_transition` method through the new `final_observations` and `final_states` arguments
 
 ## [2.1.2] - 2026-11-14
 ### Changed

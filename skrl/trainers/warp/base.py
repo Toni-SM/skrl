@@ -212,6 +212,7 @@ class Trainer(ABC):
                 with ScopedTimer() as timer:
                     next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                     next_states = self.env.state()
+                    final_observations, final_states = self.env.final()
                     self.agents.track_data("Stats / Env stepping time (ms)", timer.elapsed_time_ms)
 
                 # render the environments
@@ -226,6 +227,8 @@ class Trainer(ABC):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,
@@ -303,6 +306,7 @@ class Trainer(ABC):
                 with ScopedTimer() as timer:
                     next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                     next_states = self.env.state()
+                    final_observations, final_states = self.env.final()
                     self.agents.track_data("Stats / Env stepping time (ms)", timer.elapsed_time_ms)
 
                 # render the environments
@@ -317,6 +321,8 @@ class Trainer(ABC):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,

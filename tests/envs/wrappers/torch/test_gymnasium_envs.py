@@ -2,6 +2,7 @@ import pytest
 
 from collections.abc import Mapping
 import gymnasium as gym
+from packaging import version
 
 import torch
 
@@ -68,10 +69,16 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
     assert isinstance(wrap_env(None, "gymnasium"), GymnasiumWrapper)
 
     # load wrap the environment
-    try:
-        original_env = gym.make_vec("Pendulum-v1", num_envs=num_envs, vectorization_mode=vectorization_mode)
-    except AttributeError:
-        original_env = gym.vector.make("Pendulum-v1", num_envs=num_envs, asynchronous=vectorization_mode == "async")
+    # the episodes end (time limit) after 2 or 3 steps, depending on the sub-environment
+    env_fns = [lambda i=i: gym.make("Pendulum-v1", max_episode_steps=2 + i % 2) for i in range(num_envs)]
+    vector_env_class = gym.vector.AsyncVectorEnv if vectorization_mode == "async" else gym.vector.SyncVectorEnv
+    # vectorized environments are auto-reset in the same step in which their episodes end for gymnasium < 1.0 and
+    # gymnasium >= 1.1 (configurable), and in the next step for gymnasium 1.0
+    if hasattr(gym.vector, "AutoresetMode"):
+        original_env = vector_env_class(env_fns, autoreset_mode=gym.vector.AutoresetMode.SAME_STEP)
+    else:
+        original_env = vector_env_class(env_fns)
+    same_step = hasattr(gym.vector, "AutoresetMode") or version.parse(gym.__version__) < version.parse("1.0.0")
     env = wrap_env(original_env, "auto")
     assert isinstance(env, GymnasiumWrapper)
     env = wrap_env(original_env, "gymnasium")
@@ -110,7 +117,17 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
             assert isinstance(truncated, torch.Tensor) and truncated.shape == torch.Size([num_envs, 1])
             assert isinstance(info, Mapping)
             assert state is None
-            # no episode ended: the final observations/states are the current ones
-            assert final_observation is observation and final_state is None
+            # the final observations of the environments whose episodes ended (time limit) are not the reset ones
+            # for same-step auto-reset, and the current ones for next-step auto-reset
+            dones = (terminated | truncated).view(-1)
+            if same_step and dones.any():
+                assert isinstance(final_observation, torch.Tensor) and final_observation.shape == torch.Size(
+                    [num_envs, 3]
+                )
+                assert (final_observation[dones] != observation[dones]).any(dim=-1).all()
+                assert torch.equal(final_observation[~dones], observation[~dones])
+            else:
+                assert final_observation is observation
+            assert final_state is None
 
     env.close()

@@ -6,6 +6,7 @@ import gymnasium
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 
 from skrl.envs.wrappers.jax import wrap_env
 from skrl.envs.wrappers.jax.gym_envs import GymWrapper
@@ -70,7 +71,13 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
     assert isinstance(wrap_env(None, "gym"), GymWrapper)
 
     # load wrap the environment
-    original_env = gym.vector.make("Pendulum-v1", num_envs=num_envs, asynchronous=(vectorization_mode == "async"))
+    # the episodes end (time limit) after 2 or 3 steps, depending on the sub-environment
+    env_fns = [
+        lambda i=i: gym.wrappers.TimeLimit(gym.make("Pendulum-v1"), max_episode_steps=2 + i % 2)
+        for i in range(num_envs)
+    ]
+    vector_env_class = gym.vector.AsyncVectorEnv if vectorization_mode == "async" else gym.vector.SyncVectorEnv
+    original_env = vector_env_class(env_fns)
     env = wrap_env(original_env, "auto")
     assert isinstance(env, GymWrapper)
     env = wrap_env(original_env, "gym")
@@ -109,7 +116,16 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
             assert isinstance(truncated, jax.Array) and truncated.shape == (num_envs, 1)
             assert isinstance(info, Mapping)
             assert state is None
-            # no episode ended: the final observations/states are the current ones
-            assert final_observation is observation and final_state is None
+            # vectorized environments are auto-reset in the same step in which their episodes end: the final observation
+            # of the environments whose episodes ended (time limit) is not the reset one
+            dones = np.asarray(terminated | truncated).reshape(-1).astype(bool)
+            if dones.any():
+                assert isinstance(final_observation, jax.Array) and final_observation.shape == (num_envs, 3)
+                final, current = np.asarray(final_observation), np.asarray(observation)
+                assert (final[dones] != current[dones]).any(axis=-1).all()
+                assert np.array_equal(final[~dones], current[~dones])
+            else:
+                assert final_observation is observation
+            assert final_state is None
 
     env.close()

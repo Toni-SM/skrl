@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+- Fix `StepTrainer` ignoring the `timesteps` argument of its `train` and `eval` methods when calling the agents
+  (the trainer configuration value was always used)
 
 ## [2.1.2] - 2026-11-14
 ### Changed

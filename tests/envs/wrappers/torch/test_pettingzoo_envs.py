@@ -53,6 +53,7 @@ def test_env(capsys: pytest.CaptureFixture):
     for _ in range(2):
         observation, info = env.reset()
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, Mapping)
         assert isinstance(state, Mapping)
         assert isinstance(info, Mapping)
@@ -63,9 +64,11 @@ def test_env(capsys: pytest.CaptureFixture):
             assert isinstance(state[agent], torch.Tensor) and state[agent].shape == torch.Size(
                 [num_envs, math.prod((560, 880, 3))]
             )
+            assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, Mapping)
             assert isinstance(state, Mapping)
@@ -87,5 +90,7 @@ def test_env(capsys: pytest.CaptureFixture):
                 assert isinstance(truncated[agent], torch.Tensor) and truncated[agent].shape == torch.Size(
                     [num_envs, 1]
                 )
+                # no episode ended: the final observations/states are the current ones
+                assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
 
     env.close()

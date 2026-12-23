@@ -5,6 +5,7 @@ from typing import Any
 from collections.abc import Mapping
 
 import jax
+import jax.numpy as jnp
 import numpy as np
 
 from skrl import config
@@ -77,29 +78,41 @@ class PettingZooWrapper(MultiAgentEnvWrapper):
     ) -> tuple[dict[str, Tensor], dict[str, Tensor | None]]:
         """Parse the final observations and states from the environment's output.
 
-        The final observation/state of each agent is read from the agent's info (see :py:meth:`_get_final_info`).
-        The current observations/states are used if the final values are not available.
+        The final observation/state of each agent is read from the infos (see :py:meth:`_get_final_info`), and it is
+        used for the (sub-)environments whose agent's episode ended (terminated or truncated). The current
+        observations/states are used for the rest of the (sub-)environments, or if the final values are not available.
+
+        The final values must be batched for all the (sub-)environments (e.g.: arrays of shape ``(num_envs, ...)``).
+        Per-environment lists with ``None`` for the (sub-)environments whose episodes did not end are not supported.
 
         :param observations: Current observations (already parsed, see :py:meth:`_parse_group`).
         :param states: Current states (already parsed, see :py:meth:`_parse_group`).
         :param terminated: Terminated flags (already converted).
         :param truncated: Truncated flags (already converted).
-        :param info: Infos returned by the environment (per-agent info).
+        :param info: Infos returned by the environment.
 
         :return: Final observation, state.
         """
         final_observations, final_states = dict(observations), dict(states)
         final_observation_values, final_state_values = self._get_final_info(info)
         for uid in self.possible_agents:
+            # agents not in the environment's output (e.g.: removed agents) keep their current values
+            if uid not in final_observations or uid not in terminated:
+                continue
+            dones = jnp.logical_or(terminated[uid], truncated[uid])
+            if not dones.any():
+                continue
             final_observation, final_state = final_observation_values[uid], final_state_values[uid]
             if final_observation is not None:
-                final_observations[uid] = flatten_tensorized_space(
+                final_observation = flatten_tensorized_space(
                     tensorize_space(self.observation_spaces[uid], final_observation, device=self.device)
                 )
-            if final_state is not None and self.state_spaces[uid] is not None:
-                final_states[uid] = flatten_tensorized_space(
+                final_observations[uid] = jnp.where(dones, final_observation, observations[uid])
+            if final_state is not None and states[uid] is not None:
+                final_state = flatten_tensorized_space(
                     tensorize_space(self.state_spaces[uid], final_state, device=self.device)
                 )
+                final_states[uid] = jnp.where(dones, final_state, states[uid])
         return final_observations, final_states
 
     def step(
@@ -167,10 +180,10 @@ class PettingZooWrapper(MultiAgentEnvWrapper):
     def final(self) -> tuple[dict[str, Tensor], dict[str, Tensor | None]]:
         """Get the observations and states with which the last transitions ended.
 
-        The final observation/state of each agent is read from the agent's info under the first available info key:
-        ``"final_obs"``, ``"final_observation"`` or ``"final_observations"`` for observations, and ``"final_state"`` or
-        ``"final_states"`` for states. If not available, the values returned by :py:meth:`step`/:py:meth:`state` are
-        used.
+        The final observation/state of each agent is read from the agent's info (or from the top-level info) under
+        the first available info key: ``"final_obs"``, ``"final_observation"`` or ``"final_observations"`` for
+        observations, and ``"final_state"`` or ``"final_states"`` for states. It is used for the (sub-)environments
+        whose agent's episode ended. Otherwise, the values returned by :py:meth:`step`/:py:meth:`state` are used.
 
         See :py:meth:`~skrl.envs.wrappers.jax.base.MultiAgentEnvWrapper.final` for more details.
 

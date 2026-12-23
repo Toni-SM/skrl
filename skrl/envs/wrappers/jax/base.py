@@ -213,28 +213,47 @@ class MultiAgentEnvWrapper(ABC):
         )
 
     def _get_final_info(self, infos: Mapping[str, Any]) -> tuple[dict[str, Any | None], dict[str, Any | None]]:
-        """Get the final observations and states provided by the environment in each agent's info, if available.
+        """Get the final observations and states provided by the environment in the infos, if available.
 
-        For each agent, the agent's info (``infos[agent]``) keys are checked in the following order,
-        and the first available one is used:
+        The following info keys are checked in order, and the first available one is used:
 
         - Final observation: ``"final_obs"``, ``"final_observation"`` and ``"final_observations"``
           (see :py:attr:`_final_observation_keys`).
         - Final state: ``"final_state"`` and ``"final_states"`` (see :py:attr:`_final_state_keys`).
 
+        For each agent, the keys are looked up first in the agent's info (``infos[agent][key]``).
+        If not available, they are looked up in the top-level info: a mapping of agents to values
+        (``infos[key][agent]``, keyed by agent names) or, for the final state (shared by all agents), the value itself
+        (``infos[key]``).
+
         The values are returned as provided by the environment (i.e.: they are neither converted nor validated).
 
-        :param infos: Infos returned by the environment (per-agent info).
+        :param infos: Infos returned by the environment.
 
         :return: Final observation, state (per agent, ``None`` if not available).
         """
+        if not isinstance(infos, Mapping):
+            infos = {}
+        # top-level final values (a mapping is per-agent only if it is keyed by agent names)
+        agents = set(self.possible_agents)
+        observation_values = next((infos[key] for key in self._final_observation_keys if key in infos), None)
+        state_values = next((infos[key] for key in self._final_state_keys if key in infos), None)
+        observations_per_agent = isinstance(observation_values, Mapping) and set(observation_values) <= agents
+        states_per_agent = isinstance(state_values, Mapping) and set(state_values) <= agents
         final_observations, final_states = {}, {}
         for uid in self.possible_agents:
-            info = infos.get(uid) if isinstance(infos, Mapping) else None
+            info = infos.get(uid)
             if not isinstance(info, Mapping):
                 info = {}
-            final_observations[uid] = next((info[key] for key in self._final_observation_keys if key in info), None)
-            final_states[uid] = next((info[key] for key in self._final_state_keys if key in info), None)
+            # agent's info
+            final_observation = next((info[key] for key in self._final_observation_keys if key in info), None)
+            final_state = next((info[key] for key in self._final_state_keys if key in info), None)
+            # top-level info
+            if final_observation is None and observations_per_agent:
+                final_observation = observation_values.get(uid)
+            if final_state is None and state_values is not None:
+                final_state = state_values.get(uid) if states_per_agent else state_values
+            final_observations[uid], final_states[uid] = final_observation, final_state
         return final_observations, final_states
 
     @abstractmethod

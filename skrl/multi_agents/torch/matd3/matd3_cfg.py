@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Callable
@@ -157,7 +158,7 @@ class MATD3_CFG(MultiAgentCfg):
             raise ValueError(f"'policy_delay' must be greater than or equal to 1, got {self.policy_delay}")
         return super().validate()
 
-    def expand(self, *, possible_agents: list[str]) -> None:
+    def expand(self, *, possible_agents: list[str], immutable: list[str] = []) -> None:
         """Expand the configuration."""
         super().expand(
             possible_agents=possible_agents,
@@ -169,6 +170,7 @@ class MATD3_CFG(MultiAgentCfg):
                 "gradient_steps",
                 "random_timesteps",
                 "learning_starts",
+                *immutable,
             ],
         )
         for uid in possible_agents:

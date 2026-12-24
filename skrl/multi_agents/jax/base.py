@@ -18,6 +18,7 @@ import numpy as np
 from skrl import config, logger
 from skrl.memories.jax import Memory
 from skrl.models.jax import Model
+from skrl.utils.framework.jax.types import Device, Tensor
 from skrl.utils.tensorboard import SummaryWriter
 
 
@@ -118,7 +119,7 @@ class MultiAgent(ABC):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | jax.Device | None = None,
+        device: Device = None,
     ) -> None:
         """Base class that represent a RL multi-agent/algorithm.
 
@@ -157,7 +158,7 @@ class MultiAgent(ABC):
 
         # data tracking
         self.tracking_data = collections.defaultdict(list)
-        self.write_interval = self.cfg.experiment.write_interval
+        self.write_interval = 0  # resolved from the experiment configuration in `init()`
 
         self._track_rewards = collections.deque(maxlen=100)
         self._track_timesteps = collections.deque(maxlen=100)
@@ -166,7 +167,7 @@ class MultiAgent(ABC):
 
         # checkpoint
         self.checkpoint_modules = {uid: {} for uid in self.possible_agents}
-        self.checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        self.checkpoint_interval = 0  # resolved from the experiment configuration in `init()`
         self.checkpoint_best_modules = {"timestep": 0, "reward": -(2**31), "saved": False, "modules": {}}
 
         # experiment directory
@@ -229,6 +230,13 @@ class MultiAgent(ABC):
         """
         trainer_cfg = {} if trainer_cfg is None else dataclasses.asdict(trainer_cfg)
 
+        # resolve the data tracking and checkpointing intervals
+        write_interval = self.cfg.experiment.write_interval
+        checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        timesteps = trainer_cfg.get("timesteps", 0)
+        self.write_interval = int(timesteps / 100) if write_interval == "auto" else write_interval
+        self.checkpoint_interval = int(timesteps / 10) if checkpoint_interval == "auto" else checkpoint_interval
+
         # update agent configuration to avoid duplicated logging/checking in distributed runs
         if config.jax.is_distributed and config.jax.rank:
             self.write_interval = 0
@@ -259,14 +267,10 @@ class MultiAgent(ABC):
             wandb.init(**wandb_kwargs)
 
         # main entry to log data for consumption and visualization by TensorBoard
-        if self.write_interval == "auto":
-            self.write_interval = int(trainer_cfg.get("timesteps", 0) / 100)
         if self.write_interval > 0:
             self.writer = SummaryWriter(log_dir=self.experiment_dir)
 
         # checkpoint directory creation
-        if self.checkpoint_interval == "auto":
-            self.checkpoint_interval = int(trainer_cfg.get("timesteps", 0) / 10)
         if self.checkpoint_interval > 0:
             os.makedirs(os.path.join(self.experiment_dir, "checkpoints"), exist_ok=True)
 
@@ -362,8 +366,8 @@ class MultiAgent(ABC):
 
     @abstractmethod
     def act(
-        self, observations: dict[str, jax.Array], states: dict[str, jax.Array | None], *, timestep: int, timesteps: int
-    ) -> tuple[dict[str, jax.Array], dict[str, Any]]:
+        self, observations: dict[str, Tensor], states: dict[str, Tensor | None], *, timestep: int, timesteps: int
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -379,14 +383,16 @@ class MultiAgent(ABC):
     def record_transition(
         self,
         *,
-        observations: dict[str, jax.Array],
-        states: dict[str, jax.Array | None],
-        actions: dict[str, jax.Array],
-        rewards: dict[str, jax.Array],
-        next_observations: dict[str, jax.Array],
-        next_states: dict[str, jax.Array],
-        terminated: dict[str, jax.Array],
-        truncated: dict[str, jax.Array],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -405,6 +411,10 @@ class MultiAgent(ABC):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -417,7 +427,7 @@ class MultiAgent(ABC):
             _truncated = next(iter(truncated.values()))
 
             # compute the cumulative sum of the rewards and timesteps
-            if self._cumulative_rewards is None:
+            if self._cumulative_rewards is None or self._cumulative_timesteps is None:
                 self._cumulative_rewards = np.zeros_like(_rewards, dtype=np.float32)
                 self._cumulative_timesteps = np.zeros_like(_rewards, dtype=np.int32)
 
@@ -512,7 +522,7 @@ class MultiAgent(ABC):
                     logger.warning(f"Skipping modules for '{uid}'. The agent doesn't have such an instance")
                     continue
                 for name, data in modules[uid].items():
-                    module = self.checkpoint_modules[uid].get(name, None)
+                    module = self.checkpoint_modules[uid].get(name)
                     if module is not None:
                         if hasattr(module, "load_state_dict"):
                             params = flax.serialization.from_bytes(module.state_dict.params, data)

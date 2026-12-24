@@ -1,3 +1,5 @@
+# pyright: reportArgumentType=false
+
 from __future__ import annotations
 
 from typing import Any
@@ -14,6 +16,7 @@ from skrl.envs.wrappers.torch import MultiAgentEnvWrapper, Wrapper
 from skrl.multi_agents.torch import MultiAgent
 from skrl.trainers.torch import Trainer, TrainerCfg
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.torch.types import Tensor
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -60,9 +63,9 @@ class StepTrainer(Trainer):
         self.observations = None
         self.states = None
 
-    def train(
+    def train(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, timestep: int | None = None, timesteps: int | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, Any]:
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Any]:
         """Execute a training iteration.
 
         This method executes the following steps once:
@@ -126,6 +129,7 @@ class StepTrainer(Trainer):
             with ScopedTimer() as timer:
                 next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                 next_states = self.env.state()
+                final_observations, final_states = self.env.final()
                 elapsed_time_ms = timer.elapsed_time_ms
                 for agent in self.agents:
                     agent.track_data("Stats / Env stepping time (ms)", elapsed_time_ms)
@@ -143,6 +147,8 @@ class StepTrainer(Trainer):
                     rewards=rewards[scope[0] : scope[1]],
                     next_observations=next_observations[scope[0] : scope[1]],
                     next_states=next_states[scope[0] : scope[1]] if next_states is not None else None,
+                    final_observations=final_observations[scope[0] : scope[1]],
+                    final_states=final_states[scope[0] : scope[1]] if final_states is not None else None,
                     terminated=terminated[scope[0] : scope[1]],
                     truncated=truncated[scope[0] : scope[1]],
                     infos=infos,
@@ -186,9 +192,9 @@ class StepTrainer(Trainer):
 
         return next_observations, rewards, terminated, truncated, infos
 
-    def eval(
+    def eval(  # pyright: ignore[reportIncompatibleMethodOverride]
         self, timestep: int | None = None, timesteps: int | None = None
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, Any]:
+    ) -> tuple[Tensor, Tensor, Tensor, Tensor, Any]:
         """Execute an evaluation iteration.
 
         This method executes the following steps in loop:
@@ -251,6 +257,7 @@ class StepTrainer(Trainer):
             with ScopedTimer() as timer:
                 next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                 next_states = self.env.state()
+                final_observations, final_states = self.env.final()
                 elapsed_time_ms = timer.elapsed_time_ms
                 for agent in self.agents:
                     agent.track_data("Stats / Env stepping time (ms)", elapsed_time_ms)
@@ -268,6 +275,8 @@ class StepTrainer(Trainer):
                     rewards=rewards[scope[0] : scope[1]],
                     next_observations=next_observations[scope[0] : scope[1]],
                     next_states=next_states[scope[0] : scope[1]] if next_states is not None else None,
+                    final_observations=final_observations[scope[0] : scope[1]],
+                    final_states=final_states[scope[0] : scope[1]] if final_states is not None else None,
                     terminated=terminated[scope[0] : scope[1]],
                     truncated=truncated[scope[0] : scope[1]],
                     infos=infos,

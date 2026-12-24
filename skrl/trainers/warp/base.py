@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 import atexit
 import contextlib
 import dataclasses
@@ -84,8 +86,10 @@ class Trainer(ABC):
         :param scopes: Number of environments for each simultaneous agent to train/evaluate on.
         """
         self.env = env
-        self.agents = agents
-        self.scopes = scopes if scopes is not None else []
+        # single agent or list of simultaneous agents (see `num_simultaneous_agents`)
+        self.agents: Any = agents
+        # number of environments per agent, converted to (start, end) environment indexes by `_setup_agents`
+        self.scopes: list[Any] = scopes if scopes is not None else []
 
         self.cfg = cfg
         self.cfg.expand()
@@ -208,6 +212,7 @@ class Trainer(ABC):
                 with ScopedTimer() as timer:
                     next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                     next_states = self.env.state()
+                    final_observations, final_states = self.env.final()
                     self.agents.track_data("Stats / Env stepping time (ms)", timer.elapsed_time_ms)
 
                 # render the environments
@@ -222,6 +227,8 @@ class Trainer(ABC):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,
@@ -299,6 +306,7 @@ class Trainer(ABC):
                 with ScopedTimer() as timer:
                     next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                     next_states = self.env.state()
+                    final_observations, final_states = self.env.final()
                     self.agents.track_data("Stats / Env stepping time (ms)", timer.elapsed_time_ms)
 
                 # render the environments
@@ -313,6 +321,8 @@ class Trainer(ABC):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,

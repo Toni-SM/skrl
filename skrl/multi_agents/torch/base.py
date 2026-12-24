@@ -17,7 +17,7 @@ import torch
 from skrl import config, logger
 from skrl.memories.torch import Memory
 from skrl.models.torch import Model
-from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space
+from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.tensorboard import SummaryWriter
 
 
@@ -115,7 +115,7 @@ class MultiAgent(ABC):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | torch.device | None = None,
+        device: Device = None,
     ) -> None:
         """Base class that represent a RL multi-agent/algorithm.
 
@@ -154,7 +154,7 @@ class MultiAgent(ABC):
 
         # data tracking
         self.tracking_data = collections.defaultdict(list)
-        self.write_interval = self.cfg.experiment.write_interval
+        self.write_interval = 0  # resolved from the experiment configuration in `init()`
 
         self._track_rewards = collections.deque(maxlen=100)
         self._track_timesteps = collections.deque(maxlen=100)
@@ -163,7 +163,7 @@ class MultiAgent(ABC):
 
         # checkpoint
         self.checkpoint_modules = {uid: {} for uid in self.possible_agents}
-        self.checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        self.checkpoint_interval = 0  # resolved from the experiment configuration in `init()`
         self.checkpoint_best_modules = {"timestep": 0, "reward": -(2**31), "saved": False, "modules": {}}
 
         # experiment directory
@@ -311,6 +311,13 @@ class MultiAgent(ABC):
         """
         trainer_cfg = {} if trainer_cfg is None else dataclasses.asdict(trainer_cfg)
 
+        # resolve the data tracking and checkpointing intervals
+        write_interval = self.cfg.experiment.write_interval
+        checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        timesteps = trainer_cfg.get("timesteps", 0)
+        self.write_interval = int(timesteps / 100) if write_interval == "auto" else write_interval
+        self.checkpoint_interval = int(timesteps / 10) if checkpoint_interval == "auto" else checkpoint_interval
+
         # update agent configuration to avoid duplicated logging/checking in distributed runs
         if config.torch.is_distributed and config.torch.rank:
             self.write_interval = 0
@@ -341,14 +348,10 @@ class MultiAgent(ABC):
             wandb.init(**wandb_kwargs)
 
         # main entry to log data for consumption and visualization by TensorBoard
-        if self.write_interval == "auto":
-            self.write_interval = int(trainer_cfg.get("timesteps", 0) / 100)
         if self.write_interval > 0:
             self.writer = SummaryWriter(log_dir=self.experiment_dir)
 
         # checkpoint directory creation
-        if self.checkpoint_interval == "auto":
-            self.checkpoint_interval = int(trainer_cfg.get("timesteps", 0) / 10)
         if self.checkpoint_interval > 0:
             os.makedirs(os.path.join(self.experiment_dir, "checkpoints"), exist_ok=True)
 
@@ -436,12 +439,12 @@ class MultiAgent(ABC):
     @abstractmethod
     def act(
         self,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
         *,
         timestep: int,
         timesteps: int,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -454,62 +457,19 @@ class MultiAgent(ABC):
         """
         pass
 
-    def _get_final_observations_and_states(
-        self,
-        next_observations: dict[str, torch.Tensor],
-        next_states: dict[str, torch.Tensor | None],
-        infos: Any,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, torch.Tensor | None]]:
-        """Get the next observations and states with which the transitions ended (e.g.: to bootstrap from them).
-
-        Environments that are auto-reset at the same step in which their episodes end (e.g.: vectorized environments)
-        return, as next observations/states, the initial ones of the new episodes. If the environment provides the
-        next observations/states with which the transitions ended under the ``"final_observations"`` (a dictionary
-        mapping each agent to its batched observations) and ``"final_states"`` (the batched environment states)
-        keys of the infos, they are returned instead (converted to tensors and flattened). The observations of the
-        agents not listed in ``"final_observations"`` are not replaced.
-
-        :param next_observations: Next environment observations.
-        :param next_states: Next environment states.
-        :param infos: Additional information about the environment.
-
-        :return: Next observations and states with which the transitions ended.
-        """
-        if not isinstance(infos, collections.abc.Mapping):
-            return next_observations, next_states
-        final_observations = infos.get("final_observations")
-        if final_observations is not None and self.observation_spaces is not None:
-            next_observations = {
-                uid: (
-                    flatten_tensorized_space(
-                        tensorize_space(self.observation_spaces[uid], final_observations[uid], device=self.device)
-                    ).to(self.device)
-                    if uid in final_observations
-                    else next_observations[uid]
-                )
-                for uid in self.possible_agents
-            }
-        final_states = infos.get("final_states")
-        if final_states is not None and self.state_spaces is not None:
-            next_states = {
-                uid: flatten_tensorized_space(
-                    tensorize_space(self.state_spaces[uid], final_states, device=self.device)
-                ).to(self.device)
-                for uid in self.possible_agents
-            }
-        return next_observations, next_states
-
     def record_transition(
         self,
         *,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
-        actions: dict[str, torch.Tensor],
-        rewards: dict[str, torch.Tensor],
-        next_observations: dict[str, torch.Tensor],
-        next_states: dict[str, torch.Tensor],
-        terminated: dict[str, torch.Tensor],
-        truncated: dict[str, torch.Tensor],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -528,6 +488,10 @@ class MultiAgent(ABC):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -538,7 +502,7 @@ class MultiAgent(ABC):
             _rewards = sum(rewards.values())
 
             # compute the cumulative sum of the rewards and timesteps
-            if self._cumulative_rewards is None:
+            if self._cumulative_rewards is None or self._cumulative_timesteps is None:
                 self._cumulative_rewards = torch.zeros_like(_rewards, dtype=torch.float32)
                 self._cumulative_timesteps = torch.zeros_like(_rewards, dtype=torch.int32)
 
@@ -628,7 +592,7 @@ class MultiAgent(ABC):
                     logger.warning(f"Skipping modules for '{uid}'. The agent doesn't have such an instance")
                     continue
                 for name, data in modules[uid].items():
-                    module = self.checkpoint_modules[uid].get(name, None)
+                    module = self.checkpoint_modules[uid].get(name)
                     if module is not None:
                         if hasattr(module, "load_state_dict"):
                             module.load_state_dict(data)

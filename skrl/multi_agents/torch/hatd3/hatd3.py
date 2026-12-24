@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Any, Sequence
@@ -15,6 +16,7 @@ from skrl.memories.torch import Memory
 from skrl.models.torch import Model
 from skrl.multi_agents.torch import MultiAgent
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.spaces.torch import compute_joint_space, compute_space_limits, compute_space_size
 
 from .hatd3_cfg import HATD3_CFG
@@ -22,7 +24,7 @@ from .hatd3_cfg import HATD3_CFG
 
 def sample_joint_batch(
     memories: dict[str, Memory], possible_agents: Sequence[str], names: list[str], batch_size: int
-) -> dict[str, list[torch.Tensor]]:
+) -> dict[str, list[Tensor]]:
     """Sample the same transitions (same memory indexes) from the memories of all the agents.
 
     A batch is sampled from the first agent's memory, and the transitions at the same indexes
@@ -61,7 +63,7 @@ class HATD3(MultiAgent):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | torch.device | None = None,
+        device: Device = None,
         cfg: HATD3_CFG | dict = {},
     ) -> None:
         """Heterogeneous-Agent Twin Delayed DDPG (HATD3).
@@ -108,12 +110,12 @@ class HATD3(MultiAgent):
         self.cfg.validate()
 
         # models
-        self.policies = {uid: self.models[uid].get("policy", None) for uid in self.possible_agents}
-        self.target_policies = {uid: self.models[uid].get("target_policy", None) for uid in self.possible_agents}
-        self.critics_1 = {uid: self.models[uid].get("critic_1", None) for uid in self.possible_agents}
-        self.critics_2 = {uid: self.models[uid].get("critic_2", None) for uid in self.possible_agents}
-        self.target_critics_1 = {uid: self.models[uid].get("target_critic_1", None) for uid in self.possible_agents}
-        self.target_critics_2 = {uid: self.models[uid].get("target_critic_2", None) for uid in self.possible_agents}
+        self.policies = {uid: self.models[uid].get("policy") for uid in self.possible_agents}
+        self.target_policies = {uid: self.models[uid].get("target_policy") for uid in self.possible_agents}
+        self.critics_1 = {uid: self.models[uid].get("critic_1") for uid in self.possible_agents}
+        self.critics_2 = {uid: self.models[uid].get("critic_2") for uid in self.possible_agents}
+        self.target_critics_1 = {uid: self.models[uid].get("target_critic_1") for uid in self.possible_agents}
+        self.target_critics_2 = {uid: self.models[uid].get("target_critic_2") for uid in self.possible_agents}
         critic_models = {
             "critic_1": self.critics_1,
             "critic_2": self.critics_2,
@@ -361,12 +363,12 @@ class HATD3(MultiAgent):
 
     def act(
         self,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
         *,
         timestep: int,
         timesteps: int,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -412,14 +414,16 @@ class HATD3(MultiAgent):
     def record_transition(
         self,
         *,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
-        actions: dict[str, torch.Tensor],
-        rewards: dict[str, torch.Tensor],
-        next_observations: dict[str, torch.Tensor],
-        next_states: dict[str, torch.Tensor],
-        terminated: dict[str, torch.Tensor],
-        truncated: dict[str, torch.Tensor],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -432,6 +436,10 @@ class HATD3(MultiAgent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -445,6 +453,8 @@ class HATD3(MultiAgent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -461,17 +471,14 @@ class HATD3(MultiAgent):
 
             # storage transition in memories (with the observations/states with which the transitions ended,
             # that differ from the next ones if the environment is auto-reset at the same step)
-            next_observations, next_states = self._get_final_observations_and_states(
-                next_observations, next_states, infos
-            )
             for uid in self.possible_agents:
                 self.memories[uid].add_samples(
                     observations=observations[uid],
                     states=states[uid],
                     actions=actions[uid],
                     rewards=rewards[uid],
-                    next_observations=next_observations[uid],
-                    next_states=next_states[uid],
+                    next_observations=final_observations[uid],
+                    next_states=final_states[uid],
                     terminated=terminated[uid],
                 )
 
@@ -500,7 +507,7 @@ class HATD3(MultiAgent):
         # write tracking data and checkpoints
         super().post_interaction(timestep=timestep, timesteps=timesteps)
 
-    def update(self, *, timestep: int, timesteps: int) -> None:
+    def update(self, *, timestep: int, timesteps: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         """Algorithm's main update step.
 
         For each gradient step, the same transitions are sampled from all the agents' memories. First, the critics
@@ -693,7 +700,7 @@ class HATD3(MultiAgent):
                         f"Learning / Critic learning rate{suffix}", self.critic_schedulers[uid].get_last_lr()[0]
                     )
 
-    def _compute_target_actions(self, uid: str, next_inputs: dict[str, torch.Tensor]) -> torch.Tensor:
+    def _compute_target_actions(self, uid: str, next_inputs: dict[str, Tensor]) -> Tensor:
         """Compute the next actions of the agent's target policy (with target policy smoothing).
 
         If the agent has a smooth regularization noise, the clipped noise is added to the target policy's actions,
@@ -717,8 +724,8 @@ class HATD3(MultiAgent):
         return next_actions
 
     def _critic_inputs(
-        self, uid: str, inputs: dict[str, dict[str, torch.Tensor]], joint_actions: torch.Tensor
-    ) -> dict[str, torch.Tensor]:
+        self, uid: str, inputs: dict[str, dict[str, Tensor]], joint_actions: Tensor
+    ) -> dict[str, Tensor]:
         """Get the inputs of the agent's critics (the twin critics and their targets take the same inputs).
 
         The critics take the states and the joint action of all the agents. A per-agent critic also takes

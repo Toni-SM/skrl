@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Any
@@ -15,21 +16,22 @@ from skrl.memories.torch import Memory
 from skrl.models.torch import Model
 from skrl.multi_agents.torch import MultiAgent
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.torch.types import Device, Tensor
 
 from .hatrpo_cfg import HATRPO_CFG
 
 
 def compute_gae(
     *,
-    rewards: torch.Tensor,
-    terminated: torch.Tensor,
-    truncated: torch.Tensor,
-    values: torch.Tensor,
-    last_values: torch.Tensor,
+    rewards: Tensor,
+    terminated: Tensor,
+    truncated: Tensor,
+    values: Tensor,
+    last_values: Tensor,
     discount_factor: float = 0.99,
     lambda_coefficient: float = 0.95,
     time_limit_bootstrap: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor]:
+) -> tuple[Tensor, Tensor]:
     """Compute the Generalized Advantage Estimator (GAE).
 
     :param rewards: Rewards obtained by the agent.
@@ -66,13 +68,13 @@ def compute_gae(
 def surrogate_loss(
     *,
     policy: Model,
-    observations: torch.Tensor,
-    states: torch.Tensor,
-    actions: torch.Tensor,
-    log_prob: torch.Tensor,
-    advantages: torch.Tensor,
-    factor: torch.Tensor,
-) -> torch.Tensor:
+    observations: Tensor,
+    states: Tensor,
+    actions: Tensor,
+    log_prob: Tensor,
+    advantages: Tensor,
+    factor: Tensor,
+) -> Tensor:
     """Compute the surrogate objective (policy loss), weighted by the factor of the previously updated agents.
 
     :param policy: Policy.
@@ -94,13 +96,13 @@ def surrogate_loss(
 def conjugate_gradient(
     *,
     policy: Model,
-    observations: torch.Tensor,
-    states: torch.Tensor,
-    b: torch.Tensor,
+    observations: Tensor,
+    states: Tensor,
+    b: Tensor,
     damping: float = 0.1,
     num_iterations: int = 10,
     residual_tolerance: float = 1e-10,
-) -> torch.Tensor:
+) -> Tensor:
     """Conjugate gradient algorithm to solve Ax = b using the iterative method.
 
     https://en.wikipedia.org/wiki/Conjugate_gradient_method#As_an_iterative_method
@@ -133,8 +135,8 @@ def conjugate_gradient(
 
 
 def fisher_vector_product(
-    *, policy: Model, observations: torch.Tensor, states: torch.Tensor, vector: torch.Tensor, damping: float = 0.1
-) -> torch.Tensor:
+    *, policy: Model, observations: Tensor, states: Tensor, vector: Tensor, damping: float = 0.1
+) -> Tensor:
     """Compute the Fisher vector product (direct method).
 
     https://www.telesens.co/2018/06/09/efficiently-computing-the-fisher-vector-product-in-trpo/
@@ -155,9 +157,7 @@ def fisher_vector_product(
     return flat_hessian_vector_gradient + damping * vector
 
 
-def kl_divergence(
-    *, policy_1: Model, policy_2: Model, observations: torch.Tensor, states: torch.Tensor
-) -> torch.Tensor:
+def kl_divergence(*, policy_1: Model, policy_2: Model, observations: Tensor, states: Tensor) -> Tensor:
     """Compute the KL divergence between two distributions.
 
     https://en.wikipedia.org/wiki/Normal_distribution#Other_properties
@@ -196,7 +196,7 @@ class HATRPO(MultiAgent):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | torch.device | None = None,
+        device: Device = None,
         cfg: HATRPO_CFG | dict = {},
     ) -> None:
         """Heterogeneous-Agent Trust Region Policy Optimization (HATRPO).
@@ -237,8 +237,8 @@ class HATRPO(MultiAgent):
         )
 
         # models
-        self.policies = {uid: self.models[uid].get("policy", None) for uid in self.possible_agents}
-        self.values = {uid: self.models[uid].get("value", None) for uid in self.possible_agents}
+        self.policies = {uid: self.models[uid].get("policy") for uid in self.possible_agents}
+        self.values = {uid: self.models[uid].get("value") for uid in self.possible_agents}
 
         # policies: specific to each agent (the same instance must not be given to several agents)
         self._check_distinct_instances("Model 'policy'", self.policies)
@@ -400,12 +400,12 @@ class HATRPO(MultiAgent):
 
     def act(
         self,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
         *,
         timestep: int,
         timesteps: int,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -443,14 +443,16 @@ class HATRPO(MultiAgent):
     def record_transition(
         self,
         *,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
-        actions: dict[str, torch.Tensor],
-        rewards: dict[str, torch.Tensor],
-        next_observations: dict[str, torch.Tensor],
-        next_states: dict[str, torch.Tensor],
-        terminated: dict[str, torch.Tensor],
-        truncated: dict[str, torch.Tensor],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -463,6 +465,10 @@ class HATRPO(MultiAgent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -476,6 +482,8 @@ class HATRPO(MultiAgent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -494,9 +502,6 @@ class HATRPO(MultiAgent):
                 if self.cfg.time_limit_bootstrap[uid] and any(truncated[team_uid].any() for team_uid in team):
                     # bootstrap from the observations/states with which the transitions ended
                     # (they differ from the next ones if the environment is auto-reset at the same step)
-                    final_observations, final_states = self._get_final_observations_and_states(
-                        next_observations, next_states, infos
-                    )
                     with torch.no_grad():
                         inputs = {
                             "observations": self._observation_preprocessor[uid](final_observations[uid]),
@@ -553,7 +558,7 @@ class HATRPO(MultiAgent):
         # write tracking data and checkpoints
         super().post_interaction(timestep=timestep, timesteps=timesteps)
 
-    def update(self, *, timestep: int, timesteps: int) -> None:
+    def update(self, *, timestep: int, timesteps: int) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         """Algorithm's main update step.
 
         The policies are updated sequentially, in a fixed or random order. Each policy is updated with a TRPO step on
@@ -632,7 +637,7 @@ class HATRPO(MultiAgent):
         for uid in self._value_agents:
             self._update_value(uid)
 
-    def _log_prob(self, uid: str) -> torch.Tensor:
+    def _log_prob(self, uid: str) -> Tensor:
         """Compute the log probability of the actions stored in the agent's memory using its current policy.
 
         :param uid: Agent ID.

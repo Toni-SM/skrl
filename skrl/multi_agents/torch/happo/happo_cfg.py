@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Callable, Literal
@@ -154,11 +155,11 @@ class HAPPO_CFG(MultiAgentCfg):
     * If False, the policies are updated sequentially in a new random order at each update.
     """
 
-    def expand(self, *, possible_agents: list[str]) -> None:
+    def expand(self, *, possible_agents: list[str], immutable: list[str] = []) -> None:
         """Expand the configuration."""
         super().expand(
             possible_agents=possible_agents,
-            immutable=["mixed_precision", "rewards_shaper", "rollouts", "fixed_order"],
+            immutable=["mixed_precision", "rewards_shaper", "rollouts", "fixed_order", *immutable],
         )
         for uid in possible_agents:
             # value loss type

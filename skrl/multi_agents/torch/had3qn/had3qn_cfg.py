@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Callable
@@ -122,7 +123,7 @@ class HAD3QN_CFG(MultiAgentCfg):
     * If False, the Q-networks are updated sequentially in a new random order at each gradient step.
     """
 
-    def expand(self, *, possible_agents: list[str]) -> None:
+    def expand(self, *, possible_agents: list[str], immutable: list[str] = []) -> None:
         """Expand the configuration."""
         super().expand(
             possible_agents=possible_agents,
@@ -136,6 +137,7 @@ class HAD3QN_CFG(MultiAgentCfg):
                 "learning_starts",
                 "update_interval",
                 "target_update_interval",
+                *immutable,
             ],
         )
         for uid in possible_agents:

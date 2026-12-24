@@ -257,7 +257,7 @@ class Agent(ABC):
         :param lengths: Timesteps of the finished episodes.
         """
         for tag, values in (("Reward / Total reward", returns), ("Episode / Total timesteps", lengths)):
-            values = values.reshape(-1).double()
+            values = values.reshape(-1).cpu().double()
             count, total, low, high = self._episode_stats.get(tag, (0, 0.0, float("inf"), float("-inf")))
             count += values.numel()
             total += values.sum().item()

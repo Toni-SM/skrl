@@ -334,6 +334,9 @@ class AMP(Agent):
             if self.cfg.rewards_shaper is not None:
                 rewards = self.cfg.rewards_shaper(rewards, timestep, timesteps)
 
+            # scale the task rewards before bootstrapping (the values already estimate returns of the combined rewards)
+            rewards = self.cfg.task_reward_scale * rewards
+
             # time-limit (truncation) bootstrapping
             if self.cfg.time_limit_bootstrap and truncated.any():
                 with torch.no_grad():
@@ -396,7 +399,7 @@ class AMP(Agent):
             observations=self.collect_reference_motions(self.cfg.amp_batch_size)  # pyright: ignore[reportOptionalCall]
         )
 
-        # compute combined rewards
+        # compute combined rewards (the task rewards are already scaled in memory)
         rewards = self.memory.get_tensor_by_name("rewards")
         amp_observations = self.memory.get_tensor_by_name("amp_observations")
 
@@ -408,7 +411,7 @@ class AMP(Agent):
                 torch.maximum(1 - 1 / (1 + torch.exp(-amp_logits)), torch.tensor(0.0001, device=self.device))
             ).view(rewards.shape)
 
-        combined_rewards = self.cfg.task_reward_scale * rewards + self.cfg.style_reward_scale * style_reward
+        combined_rewards = rewards + self.cfg.style_reward_scale * style_reward
 
         # compute returns and advantages
         with torch.no_grad(), torch.autocast(device_type=self._device_type, enabled=self.cfg.mixed_precision):

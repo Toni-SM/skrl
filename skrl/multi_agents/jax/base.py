@@ -406,7 +406,9 @@ class MultiAgent(ABC):
         actions: dict[str, Tensor],
         rewards: dict[str, Tensor],
         next_observations: dict[str, Tensor],
-        next_states: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
         terminated: dict[str, Tensor],
         truncated: dict[str, Tensor],
         infos: dict[str, Any],
@@ -427,6 +429,10 @@ class MultiAgent(ABC):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.

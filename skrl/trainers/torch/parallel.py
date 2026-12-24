@@ -20,6 +20,18 @@ from skrl.trainers.torch import Trainer, TrainerCfg
 from skrl.utils import ScopedTimer
 
 
+def _get_scoped(queue: mp.Queue, scope: tuple[int, int]) -> torch.Tensor | None:
+    """Get a tensor from the queue and slice it to the agent's scope.
+
+    :param queue: Queue to get the tensor from.
+    :param scope: Agent's scope (start and end indices of the environments).
+
+    :return: Scoped tensor, or ``None`` if the received value is ``None``.
+    """
+    value = queue.get()
+    return None if value is None else value[scope[0] : scope[1]]
+
+
 def fn_processor(process_index, *args):
     try:
         _fn_processor(process_index, *args)
@@ -101,10 +113,8 @@ def _fn_processor(process_index, *args):
 
         # get agent's actions
         elif task == "act":
-            _observations = queue.get()[scope[0] : scope[1]]
-            _states = queue.get()
-            if _states is not None:
-                _states = _states[scope[0] : scope[1]]
+            _observations = _get_scoped(queue, scope)
+            _states = _get_scoped(queue, scope)
             with torch.no_grad():
                 with ScopedTimer() as timer:
                     _actions, _outputs = agent.act(
@@ -122,13 +132,13 @@ def _fn_processor(process_index, *args):
         elif task == "record_transition":
             agent.track_data("Stats / Env stepping time (ms)", msg["env_stepping_time_ms"])
             with torch.no_grad():
-                rewards = queue.get()[scope[0] : scope[1]]
-                next_observations = queue.get()[scope[0] : scope[1]]
-                next_states = queue.get()
-                if next_states is not None:
-                    next_states = next_states[scope[0] : scope[1]]
-                terminated = queue.get()[scope[0] : scope[1]]
-                truncated = queue.get()[scope[0] : scope[1]]
+                rewards = _get_scoped(queue, scope)
+                next_observations = _get_scoped(queue, scope)
+                next_states = _get_scoped(queue, scope)
+                final_observations = _get_scoped(queue, scope)
+                final_states = _get_scoped(queue, scope)
+                terminated = _get_scoped(queue, scope)
+                truncated = _get_scoped(queue, scope)
                 infos = queue.get()
                 agent.record_transition(
                     observations=_observations,
@@ -137,6 +147,8 @@ def _fn_processor(process_index, *args):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,
@@ -154,13 +166,13 @@ def _fn_processor(process_index, *args):
         elif task == "eval-record_transition-post_interaction":
             agent.track_data("Stats / Env stepping time (ms)", msg["env_stepping_time_ms"])
             with torch.no_grad():
-                rewards = queue.get()[scope[0] : scope[1]]
-                next_observations = queue.get()[scope[0] : scope[1]]
-                next_states = queue.get()
-                if next_states is not None:
-                    next_states = next_states[scope[0] : scope[1]]
-                terminated = queue.get()[scope[0] : scope[1]]
-                truncated = queue.get()[scope[0] : scope[1]]
+                rewards = _get_scoped(queue, scope)
+                next_observations = _get_scoped(queue, scope)
+                next_states = _get_scoped(queue, scope)
+                final_observations = _get_scoped(queue, scope)
+                final_states = _get_scoped(queue, scope)
+                terminated = _get_scoped(queue, scope)
+                truncated = _get_scoped(queue, scope)
                 infos = queue.get()
                 agent.record_transition(
                     observations=_observations,
@@ -169,6 +181,8 @@ def _fn_processor(process_index, *args):
                     rewards=rewards,
                     next_observations=next_observations,
                     next_states=next_states,
+                    final_observations=final_observations,
+                    final_states=final_states,
                     terminated=terminated,
                     truncated=truncated,
                     infos=infos,
@@ -312,6 +326,7 @@ class ParallelTrainer(Trainer):
                     with ScopedTimer() as timer:
                         next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                         next_states = self.env.state()
+                        final_observations, final_states = self.env.final()
 
                     # render the environments
                     if not self.cfg.headless and not timestep % self.cfg.render_interval:
@@ -324,6 +339,10 @@ class ParallelTrainer(Trainer):
                         next_observations.share_memory_()
                     if next_states is not None and not next_states.is_cuda:
                         next_states.share_memory_()
+                    if not final_observations.is_cuda:
+                        final_observations.share_memory_()
+                    if final_states is not None and not final_states.is_cuda:
+                        final_states.share_memory_()
                     if not terminated.is_cuda:
                         terminated.share_memory_()
                     if not truncated.is_cuda:
@@ -341,6 +360,8 @@ class ParallelTrainer(Trainer):
                         queue.put(rewards)
                         queue.put(next_observations)
                         queue.put(next_states)
+                        queue.put(final_observations)
+                        queue.put(final_states)
                         queue.put(terminated)
                         queue.put(truncated)
                         queue.put(infos)
@@ -470,6 +491,7 @@ class ParallelTrainer(Trainer):
                     with ScopedTimer() as timer:
                         next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                         next_states = self.env.state()
+                        final_observations, final_states = self.env.final()
 
                     # render the environments
                     if not self.cfg.headless and not timestep % self.cfg.render_interval:
@@ -482,6 +504,10 @@ class ParallelTrainer(Trainer):
                         next_observations.share_memory_()
                     if next_states is not None and not next_states.is_cuda:
                         next_states.share_memory_()
+                    if not final_observations.is_cuda:
+                        final_observations.share_memory_()
+                    if final_states is not None and not final_states.is_cuda:
+                        final_states.share_memory_()
                     if not terminated.is_cuda:
                         terminated.share_memory_()
                     if not truncated.is_cuda:
@@ -500,6 +526,8 @@ class ParallelTrainer(Trainer):
                     queue.put(rewards)
                     queue.put(next_observations)
                     queue.put(next_states)
+                    queue.put(final_observations)
+                    queue.put(final_states)
                     queue.put(terminated)
                     queue.put(truncated)
                     queue.put(infos)

@@ -56,12 +56,15 @@ def test_env(capsys: pytest.CaptureFixture):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, jax.Array) and observation.shape == (num_envs, 35)
         assert isinstance(info, Mapping)
         assert state is None
+        assert final_observation is observation and final_state is None
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             if not is_running_on_github_actions():
                 env.render()
             assert isinstance(observation, jax.Array) and observation.shape == (num_envs, 35)
@@ -70,5 +73,7 @@ def test_env(capsys: pytest.CaptureFixture):
             assert isinstance(truncated, jax.Array) and truncated.shape == (num_envs, 1)
             assert isinstance(info, Mapping)
             assert state is None
+            # no episode ended: the final observations/states are the current ones
+            assert final_observation is observation and final_state is None
 
     env.close()

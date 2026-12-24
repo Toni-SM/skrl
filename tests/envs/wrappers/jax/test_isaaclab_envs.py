@@ -20,6 +20,7 @@ class IsaacLabEnv(gym.Env):
         self.num_envs = 10
         self.extras = {}
         self.device = "cpu"
+        self.step_count = 0
 
         self._configure_gym_env_spaces()
 
@@ -43,6 +44,7 @@ class IsaacLabEnv(gym.Env):
             self.state_space = gym.vector.utils.batch_space(self.single_observation_space["critic"], self.num_envs)
 
     def reset(self, seed=None, options=None):
+        self.extras.pop("final_obs", None)
         observations = {"policy": torch.ones((self.num_envs, self.num_observations), device=self.device)}
         if self.num_states > 0:
             observations["critic"] = torch.ones((self.num_envs, self.num_states), device=self.device)
@@ -54,12 +56,24 @@ class IsaacLabEnv(gym.Env):
             "policy": torch.ones((self.num_envs, self.num_observations), device=self.device, dtype=torch.float32)
         }
         rewards = torch.zeros(self.num_envs, device=self.device, dtype=torch.float32)
+        # every 3 steps: no episode ends in the first step, and the episodes of the first environments end
+        # (terminated or truncated, and they are auto-reset) in the next two steps. The observations before the reset
+        # (zeros) are provided in the extras only in the second step (compute_final_obs=True), but not in the third one
+        self.step_count += 1
+        self.extras.pop("final_obs", None)
         terminated = torch.zeros(self.num_envs, device=self.device, dtype=torch.bool)
         truncated = torch.zeros_like(terminated)
+        if self.step_count % 3 != 1:
+            terminated[:2] = True
+            truncated[2:4] = True
+        if self.step_count % 3 == 2:
+            self.extras["final_obs"] = {"policy": torch.zeros_like(observations["policy"])}
         if self.num_states > 0:
             observations["critic"] = torch.ones(
                 (self.num_envs, self.num_states), device=self.device, dtype=torch.float32
             )
+            if "final_obs" in self.extras:
+                self.extras["final_obs"]["critic"] = torch.zeros_like(observations["critic"])
         return observations, rewards, terminated, truncated, self.extras
 
     def render(self, recompute=False):
@@ -79,6 +93,7 @@ class IsaacLabMultiAgentEnv:
         self.num_envs = 10
         self.extras = {agent: {} for agent in self.possible_agents}
         self.device = "cpu"
+        self.step_count = 0
 
         self._configure_env_spaces()
 
@@ -106,6 +121,8 @@ class IsaacLabMultiAgentEnv:
         return self
 
     def reset(self, seed=None, options=None):
+        for agent in self.possible_agents:
+            self.extras[agent].pop("final_obs", None)
         observations = {
             agent: torch.ones((self.num_envs, self.num_observations[agent]), device=self.device)
             for agent in self.possible_agents
@@ -122,10 +139,25 @@ class IsaacLabMultiAgentEnv:
         rewards = {
             agent: torch.zeros(self.num_envs, device=self.device, dtype=torch.float32) for agent in self.possible_agents
         }
+        # every 3 steps: no episode ends in the first step, and the episodes of the first environments end
+        # (all agents terminated, or all agents truncated, and they are auto-reset) in the next two steps.
+        # The episodes of the fifth and sixth environments never end (only the first agent is terminated, or the
+        # first agent is terminated and the rest are truncated). The observations before the reset (zeros) are
+        # provided in each agent's extras only in the second step (compute_final_obs=True), but not in the third one
+        self.step_count += 1
         terminated = {
             agent: torch.zeros(self.num_envs, device=self.device, dtype=torch.bool) for agent in self.possible_agents
         }
         truncated = {agent: torch.zeros_like(terminated[agent]) for agent in self.possible_agents}
+        for agent in self.possible_agents:
+            self.extras[agent].pop("final_obs", None)
+            if self.step_count % 3 != 1:
+                terminated[agent][:2] = True
+                truncated[agent][2:4] = True
+                truncated[agent][5] = agent != self.possible_agents[0]
+            if self.step_count % 3 == 2:
+                self.extras[agent]["final_obs"] = torch.zeros_like(observations[agent])
+        terminated[self.possible_agents[0]][4:6] = True
         return observations, rewards, terminated, truncated, self.extras
 
     def state(self):
@@ -174,15 +206,18 @@ def test_env(capsys: pytest.CaptureFixture, num_states: int):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, jax.Array) and observation.shape == (num_envs, 4)
         assert isinstance(info, Mapping)
         if num_states:
             assert isinstance(state, jax.Array) and state.shape == (num_envs, num_states)
         else:
             assert state is None
+        assert final_observation is observation and final_state is state
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, jax.Array) and observation.shape == (num_envs, 4)
             assert isinstance(reward, jax.Array) and reward.shape == (num_envs, 1)
@@ -193,6 +228,22 @@ def test_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(state, jax.Array) and state.shape == (num_envs, num_states)
             else:
                 assert state is None
+            dones = np.asarray(terminated | truncated).reshape(-1).astype(bool)
+            if dones.any() and "final_obs" in info:
+                # the final observations/states of the environments whose episodes ended are the ones before the reset
+                # (zeros), and the current ones (ones) for the rest of the environments
+                assert isinstance(final_observation, jax.Array) and final_observation.shape == (num_envs, 4)
+                final, current = np.asarray(final_observation), np.asarray(observation)
+                assert not final[dones].any() and np.array_equal(final[~dones], current[~dones])
+                if num_states:
+                    assert isinstance(final_state, jax.Array) and final_state.shape == (num_envs, num_states)
+                    final, current = np.asarray(final_state), np.asarray(state)
+                    assert not final[dones].any() and np.array_equal(final[~dones], current[~dones])
+                else:
+                    assert final_state is None
+            else:
+                # no episode ended, or the environment does not provide the final observations/states
+                assert final_observation is observation and final_state is state
 
     env.close()
 
@@ -236,6 +287,7 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, Mapping)
         assert isinstance(state, Mapping)
         assert isinstance(info, Mapping)
@@ -245,9 +297,11 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(state[agent], jax.Array) and state[agent].shape == (num_envs, num_states)
             else:
                 assert state[agent] is None
+            assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, Mapping)
             assert isinstance(state, Mapping)
@@ -255,6 +309,10 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
             assert isinstance(terminated, Mapping)
             assert isinstance(truncated, Mapping)
             assert isinstance(info, Mapping)
+            # the episodes end when all agents are terminated or all agents are truncated
+            dones = np.stack([np.asarray(v).reshape(-1) for v in terminated.values()]).all(axis=0) | np.stack(
+                [np.asarray(v).reshape(-1) for v in truncated.values()]
+            ).all(axis=0)
             for i, agent in enumerate(possible_agents):
                 assert isinstance(observation[agent], jax.Array) and observation[agent].shape == (num_envs, i + 20)
                 if num_states:
@@ -264,5 +322,19 @@ def test_multi_agent_env(capsys: pytest.CaptureFixture, num_states: int):
                 assert isinstance(reward[agent], jax.Array) and reward[agent].shape == (num_envs, 1)
                 assert isinstance(terminated[agent], jax.Array) and terminated[agent].shape == (num_envs, 1)
                 assert isinstance(truncated[agent], jax.Array) and truncated[agent].shape == (num_envs, 1)
+                if dones.any() and "final_obs" in info[agent]:
+                    # the final observations of the environments whose episodes ended are the ones before the
+                    # reset (zeros), and the current ones (ones) for the rest of the environments
+                    assert isinstance(final_observation[agent], jax.Array) and final_observation[agent].shape == (
+                        num_envs,
+                        i + 20,
+                    )
+                    final, current = np.asarray(final_observation[agent]), np.asarray(observation[agent])
+                    assert not final[dones].any() and np.array_equal(final[~dones], current[~dones])
+                else:
+                    # no episode ended, or the environment does not provide the final observations
+                    assert final_observation[agent] is observation[agent]
+                # the environment does not provide the final states: they are the current ones
+                assert final_state[agent] is state[agent]
 
     env.close()

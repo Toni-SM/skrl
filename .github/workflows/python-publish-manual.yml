@@ -19,10 +19,10 @@ jobs:
     if: ${{ github.event.inputs.job == 'pypi'}}
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v6
 
     - name: Set up Python
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10.16'
 
@@ -47,10 +47,10 @@ jobs:
     if: ${{ github.event.inputs.job == 'test-pypi'}}
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v6
 
     - name: Set up Python
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10.16'
 

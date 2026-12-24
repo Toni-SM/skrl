@@ -229,11 +229,13 @@ class RPO(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -248,6 +250,10 @@ class RPO(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -261,6 +267,8 @@ class RPO(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,

@@ -3,7 +3,13 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Changed (breaking changes)
+- Add the `final` method to environment wrappers to get the observations and states with which the last transitions
+  ended (before the auto-reset of environments, if any). Trainers forward them to the agents' and multi-agents'
+  `record_transition` method through the new `final_observations` and `final_states` arguments
+
 ### Fixed
+- Fix TRPO accepting backtracking steps with insufficient surrogate improvement
 - Update and clip partially shared policy/value parameters once in PyTorch A2C, PPO, RPO and their recurrent variants,
   preserving optimizer state when loading checkpoints with duplicate parameter references
 

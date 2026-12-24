@@ -385,8 +385,8 @@ class IPPO(MultiAgent):
                 # time-limit (truncation) bootstrapping
                 if self.cfg.time_limit_bootstrap[uid] and truncated[uid].any():
                     inputs = {
-                        "observations": self._observation_preprocessor[uid](next_observations[uid]),
-                        "states": self._state_preprocessor[uid](next_states[uid]),
+                        "observations": self._observation_preprocessor[uid](final_observations[uid]),
+                        "states": self._state_preprocessor[uid](final_states[uid]),
                     }
                     next_values, _ = self.values[uid].act(inputs, role="value")
                     next_values = self._value_preprocessor[uid](next_values, inverse=True)
@@ -594,6 +594,6 @@ class IPPO(MultiAgent):
         self.track_data(f"Policy / Standard deviation ({uid})", stddev.mean().item())
 
         if self.policy_scheduler[uid]:
-            self.track_data("Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
+            self.track_data(f"Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
         if self.value_scheduler[uid]:
-            self.track_data("Learning / Value learning rate ({uid})", self.value_learning_rate[uid])
+            self.track_data(f"Learning / Value learning rate ({uid})", self.value_learning_rate[uid])

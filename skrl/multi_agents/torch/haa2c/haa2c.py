@@ -394,8 +394,6 @@ class HAA2C(MultiAgent):
             next_values = {}
             for uid, team in self._value_agents.items():
                 if self.cfg.time_limit_bootstrap[uid] and any(truncated[team_uid].any() for team_uid in team):
-                    # bootstrap from the observations/states with which the transitions ended
-                    # (they differ from the next ones if the environment is auto-reset at the same step)
                     with torch.no_grad():
                         inputs = {
                             "observations": self._observation_preprocessor[uid](final_observations[uid]),
@@ -412,7 +410,8 @@ class HAA2C(MultiAgent):
 
                 # time-limit (truncation) bootstrapping
                 if uid in next_values:
-                    rewards[uid] += self.cfg.discount_factor[uid] * next_values[uid] * truncated[uid]
+                    # (out-of-place operation, since the agents may share the same reward tensor)
+                    rewards[uid] = rewards[uid] + self.cfg.discount_factor[uid] * next_values[uid] * truncated[uid]
 
                 # storage transition in memory
                 self.memories[uid].add_samples(

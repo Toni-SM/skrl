@@ -3,6 +3,9 @@
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
+### Added
+- Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, HATRPO, MADDPG and MATD3 multi-agents in PyTorch
+
 ### Changed (breaking changes)
 - Add the `final` method to environment wrappers to get the observations and states with which the last transitions
   ended (before the auto-reset of environments, if any). Trainers forward them to the agents' and multi-agents'

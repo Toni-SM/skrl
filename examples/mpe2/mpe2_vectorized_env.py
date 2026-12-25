@@ -1,11 +1,10 @@
 from typing import Any, Callable
 
 import multiprocessing
-
 import gymnasium
-import numpy as np
-
 from pettingzoo import ParallelEnv
+
+import numpy as np
 
 
 class _EnvGroup:

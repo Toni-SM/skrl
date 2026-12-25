@@ -1,12 +1,14 @@
 import argparse
 import os
+from mpe2 import simple_spread_v3
+
+# import the vectorized MPE2 environment (mpe2_vectorized_env.py, in this directory)
+from mpe2_vectorized_env import VectorizedParallelEnv
+from pettingzoo.utils import BaseParallelWrapper
+from pettingzoo.utils.env_logger import EnvLogger
 
 import torch
 import torch.nn as nn
-
-from mpe2 import simple_spread_v3
-from pettingzoo.utils import BaseParallelWrapper
-from pettingzoo.utils.env_logger import EnvLogger
 
 # import the skrl components to build the RL system
 from skrl import logger
@@ -17,9 +19,6 @@ from skrl.multi_agents.torch.mappo import MAPPO, MAPPO_CFG
 from skrl.resources.preprocessors.torch import RunningStandardScaler
 from skrl.trainers.torch import SequentialTrainer
 from skrl.utils import set_seed
-
-# import the vectorized MPE2 environment (mpe2_vectorized_env.py, in this directory)
-from mpe2_vectorized_env import VectorizedParallelEnv
 
 
 # parse arguments

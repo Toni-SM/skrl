@@ -370,13 +370,13 @@ class HAD3QN(MultiAgent):
                 "states": self._state_preprocessor[uid](states[uid]),
             }
             # sample random actions
-            if timestep < self.cfg.random_timesteps:
+            if self.training and timestep < self.cfg.random_timesteps:
                 actions[uid], outputs[uid] = q_network.random_act(inputs, role="q_network")
                 continue
 
             # sample greedy actions
             exploration_scheduler = self.cfg.exploration_scheduler[uid]
-            if exploration_scheduler is None:
+            if not self.training or exploration_scheduler is None:
                 with torch.autocast(device_type=self._device_type, enabled=self.cfg.mixed_precision):
                     q_values, outputs[uid] = q_network.act(inputs, role="q_network")
                 actions[uid] = torch.argmax(q_values, dim=1, keepdim=True)

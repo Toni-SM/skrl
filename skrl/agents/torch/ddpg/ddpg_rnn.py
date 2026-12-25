@@ -211,7 +211,7 @@ class DDPG_RNN(Agent):
         inputs.update({"rnn": self._rnn_initial_states["policy"]} if self._rnn else {})
 
         # sample random actions
-        if timestep < self.cfg.random_timesteps:
+        if self.training and timestep < self.cfg.random_timesteps:
             return self.policy.random_act(inputs, role="policy")
 
         # sample deterministic actions
@@ -222,7 +222,7 @@ class DDPG_RNN(Agent):
             self._rnn_final_states["policy"] = outputs.get("rnn", [])
 
         # add exploration noise
-        if self._exploration_noise:
+        if self.training and self._exploration_noise:
             noises = self._exploration_noise.sample(actions.shape)
             if self.cfg.exploration_scheduler:
                 noises.mul_(self.cfg.exploration_scheduler(timestep, timesteps))

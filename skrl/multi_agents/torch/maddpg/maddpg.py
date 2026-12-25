@@ -349,7 +349,7 @@ class MADDPG(MultiAgent):
                 "states": self._state_preprocessor[uid](states[uid]),
             }
             # sample random actions
-            if timestep < self.cfg.random_timesteps:
+            if self.training and timestep < self.cfg.random_timesteps:
                 actions[uid], outputs[uid] = self.policies[uid].random_act(inputs, role="policy")
                 continue
 
@@ -358,7 +358,7 @@ class MADDPG(MultiAgent):
                 actions[uid], outputs[uid] = self.policies[uid].act(inputs, role="policy")
 
             # add exploration noise
-            if self._exploration_noise[uid]:
+            if self.training and self._exploration_noise[uid]:
                 noises = self._exploration_noise[uid].sample(actions[uid].shape)
                 if self.cfg.exploration_scheduler[uid]:
                     noises.mul_(self.cfg.exploration_scheduler[uid](timestep, timesteps))

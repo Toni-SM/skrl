@@ -397,7 +397,7 @@ class HASAC(MultiAgent):
                 "states": self._state_preprocessor[uid](states[uid]),
             }
             # sample random actions
-            if timestep < self.cfg.random_timesteps:
+            if self.training and timestep < self.cfg.random_timesteps:
                 actions[uid], outputs[uid] = self.policies[uid].random_act(inputs, role="policy")
                 continue
 

@@ -241,8 +241,8 @@ under the argument :literal:`models`.
     The value model can be shared by all the agents or be specific to each agent:
 
     * **Shared value**: the same model instance is passed for every agent. It is trained once per update on the team
-      reward (the mean of the agents' rewards), and the agents' episodes end when all the agents have terminated
-      (or truncated). The agents' state spaces, as well as the value-related configuration (e.g.: discount factor,
+      reward (the mean of the agents' rewards), and the agents' episodes end when each agent has either terminated
+      or truncated. The agents' state spaces, as well as the value-related configuration (e.g.: discount factor,
       GAE lambda, value learning rate, state and value preprocessors), must be the same for all the agents.
     * **Per-agent value**: a distinct model instance is passed for every agent. Each value model is trained on its
       agent's reward.

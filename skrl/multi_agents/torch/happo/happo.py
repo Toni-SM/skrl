@@ -477,11 +477,17 @@ class HAPPO(MultiAgent):
                 value.enable_training_mode(True)
                 last_values = self._value_preprocessor[uid](last_values, inverse=True)
 
-            # team reward (mean of the agents' rewards) and episode end (all the agents have terminated/truncated)
+            # team reward (mean of the agents' rewards) and episode end (each agent has either terminated or truncated).
+            # The team episode is terminated if all the agents have terminated, and truncated if it ended otherwise.
+            # In the latter case, only the truncated agents' rewards include the time-limit bootstrapping
+            # (the terminated agents have no future rewards)
             team_memories = [self.memories[team_uid] for team_uid in team]
             rewards = torch.stack([m.get_tensor_by_name("rewards") for m in team_memories]).mean(dim=0)
             terminated = torch.stack([m.get_tensor_by_name("terminated") for m in team_memories]).all(dim=0)
-            truncated = torch.stack([m.get_tensor_by_name("truncated") for m in team_memories]).all(dim=0)
+            ended = torch.stack(
+                [m.get_tensor_by_name("terminated") | m.get_tensor_by_name("truncated") for m in team_memories]
+            ).all(dim=0)
+            truncated = ended & ~terminated
 
             values = memory.get_tensor_by_name("values")
             returns, advantages = compute_gae(

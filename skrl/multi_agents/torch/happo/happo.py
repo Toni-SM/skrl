@@ -401,7 +401,10 @@ class HAPPO(MultiAgent):
                         }
                         values, _ = self.values[uid].act(inputs, role="value")
                         values = self._value_preprocessor[uid](values, inverse=True)
-                    next_values.update({team_uid: values for team_uid in team})
+                    # bootstrap only if the team's episode has ended (each agent has either terminated or truncated).
+                    # Otherwise, the returns already include the value of the next states
+                    ended = torch.stack([terminated[team_uid] | truncated[team_uid] for team_uid in team]).all(dim=0)
+                    next_values.update({team_uid: values * ended for team_uid in team})
 
             for uid in self.possible_agents:
                 # reward shaping

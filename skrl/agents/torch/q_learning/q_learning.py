@@ -88,7 +88,7 @@ class Q_LEARNING(Agent):
         """
         inputs = {"observations": observations, "states": states}
         # sample random actions
-        if timestep < self.cfg.random_timesteps:
+        if self.training and timestep < self.cfg.random_timesteps:
             return self.policy.random_act(inputs, role="policy")
 
         # sample actions

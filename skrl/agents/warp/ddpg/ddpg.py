@@ -228,14 +228,14 @@ class DDPG(Agent):
             "states": self._state_preprocessor(states),
         }
         # sample random actions
-        if timestep < self.cfg.random_timesteps:
+        if self.training and timestep < self.cfg.random_timesteps:
             return self.policy.random_act(inputs, role="policy")
 
         # sample deterministic actions
         actions, outputs = self.policy.act(inputs, role="policy")
 
         # add exploration noise
-        if self._exploration_noise:
+        if self.training and self._exploration_noise:
             noises = self._exploration_noise.sample(actions.shape)
             scale = self.cfg.exploration_scheduler(timestep, timesteps) if self.cfg.exploration_scheduler else 1.0
             # modify actions

@@ -226,7 +226,7 @@ class SAC_RNN(Agent):
 
         # sample random actions
         # TODO: check for stochasticity
-        if timestep < self.cfg.random_timesteps:
+        if self.training and timestep < self.cfg.random_timesteps:
             return self.policy.random_act(inputs, role="policy")
 
         # sample stochastic actions

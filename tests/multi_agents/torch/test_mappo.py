@@ -26,6 +26,9 @@ from ...utilities import MultiAgentEnv, check_config_keys, get_test_mixed_precis
 @hypothesis.given(
     num_envs=st.integers(min_value=1, max_value=5),
     max_num_agents=st.integers(min_value=2, max_value=5),
+    # models shared by all the agents
+    shared_policy=st.booleans(),
+    shared_value=st.booleans(),
     # agent config
     rollouts=st.integers(min_value=1, max_value=5),
     learning_epochs=st.integers(min_value=1, max_value=5),
@@ -65,6 +68,8 @@ def test_agent(
     device,
     num_envs,
     max_num_agents,
+    shared_policy,
+    shared_value,
     asymmetric,
     # model config
     separate,
@@ -180,6 +185,10 @@ def test_agent(
             )
         else:
             raise ValueError("Separate is not supported for MAPPO, since it uses a centralized value function")
+        if shared_policy:
+            models[uid]["policy"] = models[env.possible_agents[0]]["policy"]
+        if shared_value:
+            models[uid]["value"] = models[env.possible_agents[0]]["value"]
 
     # memory
     memories = {}

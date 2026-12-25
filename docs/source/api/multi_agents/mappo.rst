@@ -209,6 +209,32 @@ under the argument :literal:`models`.
       - 1
       - :ref:`Deterministic <models_deterministic>`
 
+.. note::
+
+    In the PyTorch implementation, the policy and the value model can each be specific to each agent
+    or be shared by all the agents (the model is shared if the same instance is passed for every agent):
+
+    * **Shared policy** (parameter sharing): the policy is updated on the mini-batches of all the agents pooled together.
+      The agents' observation and action spaces, as well as the policy-related configuration (e.g.: ratio clip,
+      policy learning rate, observation preprocessor), must be the same for all the agents.
+      The agents can only behave differently according to their observations. If they need to take different roles
+      under the same observation, include an agent identifier in it.
+    * **Shared value**: the value model is trained once per update on the team reward (the mean of the agents' rewards),
+      and the agents' episodes end when each agent has either terminated or truncated. It is intended for cooperative
+      tasks in which all the agents have the same state. The value-related configuration (e.g.: discount factor,
+      GAE lambda, value learning rate, value preprocessor) must be the same for all the agents.
+
+    If any of the models is shared:
+
+    * The policies and the values are updated separately (first the policies), each one with its own optimizer, learning
+      rate, learning rate scheduler and gradient clipping. Otherwise, the policy and value of each agent are updated
+      jointly, with a single optimizer that uses the policy's learning rate and learning rate scheduler.
+    * The state spaces, state preprocessor, number of learning epochs and mini-batches, and gradient clipping
+      must be the same for all the agents.
+    * The policy and value of an agent must be different models.
+
+    A model shared by only some of the agents raises a ``ValueError``.
+
 |
 
 Features
@@ -226,6 +252,11 @@ Support for advanced features is described in the following table:
       - .. centered:: |_4| |warp| |_4|
     * - Shared model
       - for Policy and Value
+      - .. centered:: :math:`\blacksquare`
+      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\square`
+    * - Shared model between agents
+      - Policy and/or Value shared by all the agents
       - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
       - .. centered:: :math:`\square`

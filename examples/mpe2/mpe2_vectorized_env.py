@@ -228,14 +228,16 @@ class VectorizedParallelEnv(ParallelEnv):
         """Step all the environment instances (and auto-reset those whose agents are all done).
 
         :param actions: Batched actions (discrete actions are batched with shape ``(num_envs, 1)``).
+            The batch dimension can be omitted if there is only one environment (skrl's wrapper removes it).
 
         :return: Batched observations, rewards, terminations and truncations, and info.
         """
+        actions = {
+            uid: np.reshape(actions[uid], (self.num_envs, *self.action_spaces[uid].shape))
+            for uid in self.possible_agents
+        }
         env_actions = [
-            {
-                uid: int(actions[uid][i].item()) if self._discrete[uid] else actions[uid][i]
-                for uid in self.possible_agents
-            }
+            {uid: int(actions[uid][i]) if self._discrete[uid] else actions[uid][i] for uid in self.possible_agents}
             for i in range(self.num_envs)
         ]
         outputs = self._call("step", [([env_actions[i] for i in indexes],) for indexes in self._groups])

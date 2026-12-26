@@ -27,6 +27,17 @@ from skrl.utils.spaces.torch import (
 )
 
 
+def _format_vector_actions(space: gymnasium.Space, actions: Any) -> Any:
+    """Match Gymnasium's batched action shapes using the single environment's space."""
+    if isinstance(space, gymnasium.spaces.Discrete):
+        return actions.flatten()
+    if isinstance(space, gymnasium.spaces.Dict):
+        return {key: _format_vector_actions(subspace, actions[key]) for key, subspace in space.items()}
+    if isinstance(space, gymnasium.spaces.Tuple):
+        return tuple(_format_vector_actions(subspace, action) for subspace, action in zip(space, actions))
+    return actions
+
+
 class GymnasiumWrapper(Wrapper):
     def __init__(self, env: Any) -> None:
         """Gymnasium environment wrapper.
@@ -174,8 +185,8 @@ class GymnasiumWrapper(Wrapper):
             unflatten_tensorized_space(self.action_space, actions),
             squeeze_batch_dimension=not self._vectorized,
         )
-        if self._vectorized and isinstance(self.action_space, gymnasium.spaces.Discrete):
-            actions = actions.flatten()
+        if self._vectorized:
+            actions = _format_vector_actions(self.action_space, actions)
 
         observation, reward, terminated, truncated, info = self._env.step(actions)
 

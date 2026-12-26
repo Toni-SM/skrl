@@ -518,6 +518,10 @@ class PPO_RNN(Agent):
                     with torch.no_grad():
                         ratio = next_log_prob - sampled_log_prob
                         kl_divergence = ((torch.exp(ratio) - 1) - ratio).mean()
+                        # All workers must agree before any of them enters gradient reduction.
+                        if self.cfg.kl_threshold and config.torch.is_distributed:
+                            torch.distributed.all_reduce(kl_divergence, op=torch.distributed.ReduceOp.SUM)
+                            kl_divergence /= config.torch.world_size
                         kl_divergences.append(kl_divergence)
 
                     # early stopping with KL divergence

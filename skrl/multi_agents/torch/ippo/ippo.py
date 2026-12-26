@@ -61,7 +61,8 @@ def compute_gae(
     # returns computation
     returns = advantages + values
     # normalize advantages
-    advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
+    if advantages.numel() > 1:
+        advantages = (advantages - advantages.mean()) / (advantages.std() + 1e-8)
 
     return returns, advantages
 

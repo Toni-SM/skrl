@@ -386,3 +386,64 @@ def test_simultaneous_trainer_multi_agent(
     trainer.reset()
     for _ in range(timesteps):
         trainer.eval()
+
+
+@pytest.mark.parametrize("mode", ["train", "eval"])
+def test_timesteps_argument_is_forwarded_to_agent(mode):
+    class _RecorderAgentMock(AgentMock):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            self.timesteps = {}
+
+        def pre_interaction(self, *, timestep, timesteps):
+            self.timesteps["pre_interaction"] = timesteps
+
+        def act(self, observations, states, *, timestep, timesteps):
+            self.timesteps["act"] = timesteps
+            return super().act(observations, states, timestep=timestep, timesteps=timesteps)
+
+        def record_transition(self, *, timestep, timesteps, **kwargs):
+            self.timesteps["record_transition"] = timesteps
+            super().record_transition(timestep=timestep, timesteps=timesteps, **kwargs)
+
+        def post_interaction(self, *, timestep, timesteps):
+            self.timesteps["post_interaction"] = timesteps
+
+    # in evaluation, the trainer calls the post-interaction method of the agent's parent class
+    class RecorderAgentMock(_RecorderAgentMock):
+        pass
+
+    observation_space = gymnasium.spaces.Box(low=-1, high=1, shape=(4,))
+    action_space = gymnasium.spaces.Box(low=-1, high=1, shape=(3,))
+    env = SingleAgentEnv(
+        observation_space=observation_space,
+        state_space=None,
+        action_space=action_space,
+        num_envs=2,
+        device="cpu",
+        ml_framework="torch",
+        probability=0.25,
+    )
+    agent = RecorderAgentMock(
+        observation_space=env.observation_space,
+        state_space=env.state_space,
+        action_space=env.action_space,
+        num_envs=env.num_envs,
+        device="cpu",
+        ml_framework="torch",
+    )
+    cfg = {"timesteps": 100, "headless": True, "disable_progressbar": True, "close_environment_at_exit": False}
+    trainer = StepTrainer(cfg=cfg, env=env, agents=agent)
+
+    # the total number of timesteps given to the trainer's method must reach every agent's method
+    getattr(trainer, mode)(timestep=0, timesteps=10)
+    assert agent.timesteps == {
+        "pre_interaction": 10,
+        "act": 10,
+        "record_transition": 10,
+        "post_interaction": 10,
+    }
+
+    # if not given, it is obtained from the trainer's config
+    getattr(trainer, mode)(timestep=1)
+    assert set(agent.timesteps.values()) == {100}

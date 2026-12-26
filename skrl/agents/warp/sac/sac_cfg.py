@@ -110,6 +110,8 @@ class SAC_CFG(AgentCfg):
     def expand(self) -> None:
         """Expand the configuration."""
         super().expand()
+        if self.learn_entropy and self.initial_entropy_value <= 0:
+            raise ValueError("initial_entropy_value must be positive when learn_entropy is enabled")
         # learning rate
         if not isinstance(self.learning_rate, (tuple, list)):
             self.learning_rate = (self.learning_rate, self.learning_rate, self.learning_rate)

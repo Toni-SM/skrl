@@ -147,6 +147,8 @@ class HASAC_CFG(MultiAgentCfg):
             ],
         )
         for uid in possible_agents:
+            if self.learn_entropy[uid] and self.initial_entropy_value[uid] <= 0:
+                raise ValueError(f"initial_entropy_value must be positive for agent {uid} when learn_entropy is enabled")
             # learning rate
             if not isinstance(self.learning_rate[uid], (tuple, list)):
                 self.learning_rate[uid] = (self.learning_rate[uid], self.learning_rate[uid], self.learning_rate[uid])

@@ -218,3 +218,11 @@ def test_agent(
     trainer = SequentialTrainer(cfg=cfg_trainer, env=env, agents=agent)
 
     trainer.train()
+
+
+def test_learned_entropy_requires_positive_initial_value_per_agent():
+    cfg = MultiAgentCfg(learn_entropy={"a": False, "b": True}, initial_entropy_value={"a": 0.0, "b": 0.2})
+    cfg.expand(possible_agents=["a", "b"])
+    cfg = MultiAgentCfg(learn_entropy={"a": False, "b": True}, initial_entropy_value=0.0)
+    with pytest.raises(ValueError, match="initial_entropy_value.*b"):
+        cfg.expand(possible_agents=["a", "b"])

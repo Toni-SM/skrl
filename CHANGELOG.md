@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+- Fix gradient clipping in Warp agents: SAC and DDPG ignored `grad_norm_clip`, and PPO zeroed the gradients when it was 0
 
 ## [2.1.2] - 2026-11-14
 ### Changed

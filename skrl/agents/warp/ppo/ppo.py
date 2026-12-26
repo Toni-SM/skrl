@@ -226,14 +226,14 @@ class PPO(Agent):
                     self.policy.parameters(),
                     lr=self.learning_rate,
                     device=self.device,
-                    max_norm=self.cfg.grad_norm_clip,
+                    max_norm=float(self.cfg.grad_norm_clip) if self.cfg.grad_norm_clip > 0 else None,
                 )
             else:
                 self.optimizer = Adam(
                     self.policy.parameters() + self.value.parameters(),
                     lr=self.learning_rate,
                     device=self.device,
-                    max_norm=self.cfg.grad_norm_clip,
+                    max_norm=float(self.cfg.grad_norm_clip) if self.cfg.grad_norm_clip > 0 else None,
                 )
             # self.checkpoint_modules["optimizer"] = self.optimizer
             # - learning rate schedulers

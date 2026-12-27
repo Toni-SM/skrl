@@ -23,7 +23,7 @@ from .mappo_cfg import MAPPO_CFG
 
 
 # https://jax.readthedocs.io/en/latest/faq.html#strategy-1-jit-compiled-helper-function
-@functools.partial(jax.jit, static_argnames=("time_limit_bootstrap",))
+@jax.jit
 def _compute_gae(
     rewards: Tensor,
     terminated: Tensor,
@@ -32,11 +32,10 @@ def _compute_gae(
     last_values: Tensor,
     discount_factor: float = 0.99,
     lambda_coefficient: float = 0.95,
-    time_limit_bootstrap: bool = False,
 ) -> Tensor:
     advantage = 0
     advantages = jnp.zeros_like(rewards)
-    not_done = jnp.logical_not(jnp.logical_or(terminated, truncated) if time_limit_bootstrap else terminated)
+    not_done = jnp.logical_not(jnp.logical_or(terminated, truncated))
     memory_size = rewards.shape[0]
 
     # advantages computation
@@ -463,7 +462,6 @@ class MAPPO(MultiAgent):
             last_values=last_values,
             discount_factor=self.cfg.discount_factor[uid],
             lambda_coefficient=self.cfg.gae_lambda[uid],
-            time_limit_bootstrap=self.cfg.time_limit_bootstrap[uid],
         )
 
         memory.set_tensor_by_name("values", self._value_preprocessor[uid](values, train=True))

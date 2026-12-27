@@ -440,10 +440,11 @@ class A2C(Agent):
             }
 
             # compute policy loss
+            # (provide a new PRNG key since the one generated within a compiled function is constant)
             grad, policy_loss, entropy_loss, kl_divergence, stddev = _update_policy(
                 self.policy.act,
                 self.policy.state_dict,
-                {**inputs, "taken_actions": sampled_actions},
+                {**inputs, "taken_actions": sampled_actions, "key": config.jax.generate_key()},
                 sampled_log_prob,
                 sampled_advantages,
                 self.policy.get_entropy,

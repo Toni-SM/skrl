@@ -498,10 +498,11 @@ class MAPPO(MultiAgent):
                 }
 
                 # compute policy loss
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss, entropy_loss, kl_divergence, stddev = _update_policy(
                     policy.act,
                     policy.state_dict,
-                    {**inputs, "taken_actions": sampled_actions},
+                    {**inputs, "taken_actions": sampled_actions, "key": config.jax.generate_key()},
                     sampled_log_prob,
                     sampled_advantages,
                     self.cfg.ratio_clip[uid],

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
+import math
 import gymnasium
 from gymnasium import spaces
 
@@ -9,9 +10,10 @@ import numpy as np
 import torch
 
 from skrl import config
+from skrl.utils.framework.torch.types import Device, Tensor
 
 
-def convert_gym_space(space: "gym.Space" | None, *, squeeze_batch_dimension: bool = False) -> gymnasium.Space | None:
+def convert_gym_space(space: "gym.Space | None", *, squeeze_batch_dimension: bool = False) -> gymnasium.Space | None:
     """Converts a gym space to a gymnasium space.
 
     :param space: Gym space to convert to.
@@ -34,10 +36,10 @@ def convert_gym_space(space: "gym.Space" | None, *, squeeze_batch_dimension: boo
         return spaces.Box(low=space.low, high=space.high, shape=space.shape, dtype=space.dtype)
     # - Discrete
     elif isinstance(space, gym.spaces.Discrete):
-        return spaces.Discrete(n=space.n)
+        return spaces.Discrete(n=space.n, start=getattr(space, "start", 0))
     # - MultiDiscrete
     elif isinstance(space, gym.spaces.MultiDiscrete):
-        return spaces.MultiDiscrete(nvec=space.nvec)
+        return spaces.MultiDiscrete(nvec=space.nvec, dtype=space.dtype)
     # composite spaces
     # - Tuple
     elif isinstance(space, gym.spaces.Tuple):
@@ -55,7 +57,7 @@ def convert_gym_space(space: "gym.Space" | None, *, squeeze_batch_dimension: boo
     raise ValueError(f"Unsupported space ({space})")
 
 
-def tensorize_space(space: spaces.Space | None, x: Any, *, device: str | torch.device | None = None) -> Any:
+def tensorize_space(space: spaces.Space | None, x: Any, *, device: Device = None) -> Any:
     """Convert the sample/value items of a given gymnasium space to PyTorch tensors.
 
     :param space: Gymnasium space.
@@ -176,7 +178,7 @@ def untensorize_space(space: spaces.Space | None, x: Any, *, squeeze_batch_dimen
     raise ValueError(f"Unsupported space ({space})")
 
 
-def flatten_tensorized_space(x: Any) -> torch.Tensor | None:
+def flatten_tensorized_space(x: Any) -> Tensor | None:
     """Flatten a tensorized space.
 
     :param x: Tensorized space sample/value.
@@ -201,7 +203,7 @@ def flatten_tensorized_space(x: Any) -> torch.Tensor | None:
     raise ValueError(f"Unsupported sample/value type ({type(x)})")
 
 
-def unflatten_tensorized_space(space: spaces.Space | None, x: torch.Tensor | None) -> Any:
+def unflatten_tensorized_space(space: spaces.Space | None, x: Tensor | None) -> Any:
     """Unflatten a tensor to create a tensorized space.
 
     :param space: Gymnasium space.
@@ -268,14 +270,14 @@ def compute_space_size(space: spaces.Space | list[int] | int | None, *, occupied
         # composite spaces
         # - Tuple
         elif isinstance(space, spaces.Tuple):
-            return sum([compute_space_size(s, occupied_size=occupied_size) for s in space])
+            return sum([compute_space_size(s, occupied_size=occupied_size) for s in space.spaces])
         # - Dict
         elif isinstance(space, spaces.Dict):
             return sum([compute_space_size(s, occupied_size=occupied_size) for s in space.values()])
     # non-gymnasium spaces
-    if type(space) in [int, float]:
-        return space
-    elif type(space) in [tuple, list]:
+    if type(space) is int or type(space) is float:
+        return space  # pyright: ignore[reportReturnType]
+    elif type(space) is tuple or type(space) is list:
         return int(np.prod(space))
     # gymnasium computation
     return gymnasium.spaces.flatdim(space)
@@ -285,9 +287,9 @@ def compute_space_limits(
     space: spaces.Space | None,
     *,
     occupied_size: bool = False,
-    device: str | torch.device | None = None,
+    device: Device = None,
     none_if_unbounded: Literal["both", "below", "above", "any"] | None = None,
-) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+) -> tuple[Tensor | None, Tensor | None]:
     """Get the low and high limits of a space.
 
     .. note::
@@ -361,12 +363,29 @@ def compute_space_limits(
     return low, high
 
 
+def _sample_batch(space: spaces.Space, batch_size: int) -> Any:
+    """Sample a batch from a fundamental space and advance the space's random number generator.
+
+    Gymnasium's ``batch_space`` seeds the batched space with a copy of the space's generator.
+    The advanced state is copied back so that consecutive calls return different samples.
+
+    :param space: Fundamental Gymnasium space.
+    :param batch_size: Size of the sampled batch.
+
+    :return: Sample of the batched space.
+    """
+    batched_space = gymnasium.vector.utils.batch_space(space, batch_size)
+    sample = batched_space.sample()
+    space.np_random.bit_generator.state = batched_space.np_random.bit_generator.state
+    return sample
+
+
 def sample_space(
     space: spaces.Space | None,
     *,
     batch_size: int = 1,
     backend: Literal["numpy", "native"] = "numpy",
-    device: str | torch.device | None = None,
+    device: Device = None,
 ) -> Any:
     """Generates a random sample from the specified space.
 
@@ -386,7 +405,7 @@ def sample_space(
     # fundamental spaces
     # - Box
     if isinstance(space, spaces.Box):
-        sample = gymnasium.vector.utils.batch_space(space, batch_size).sample()
+        sample = _sample_batch(space, batch_size)
         if backend == "numpy":
             return np.array(sample).reshape(batch_size, *space.shape)
         elif backend == "native":
@@ -395,7 +414,7 @@ def sample_space(
             raise ValueError(f"Unsupported backend type ({backend})")
     # - Discrete
     elif isinstance(space, spaces.Discrete):
-        sample = gymnasium.vector.utils.batch_space(space, batch_size).sample()
+        sample = _sample_batch(space, batch_size)
         if backend == "numpy":
             return np.array(sample).reshape(batch_size, -1)
         elif backend == "native":
@@ -404,7 +423,7 @@ def sample_space(
             raise ValueError(f"Unsupported backend type ({backend})")
     # - MultiDiscrete
     elif isinstance(space, spaces.MultiDiscrete):
-        sample = gymnasium.vector.utils.batch_space(space, batch_size).sample()
+        sample = _sample_batch(space, batch_size)
         if backend == "numpy":
             return np.array(sample).reshape(batch_size, *space.nvec.shape)
         elif backend == "native":
@@ -419,3 +438,87 @@ def sample_space(
     elif isinstance(space, spaces.Dict):
         return {k: sample_space(s, batch_size=batch_size, backend=backend, device=device) for k, s in space.items()}
     raise ValueError(f"Unsupported space ({space})")
+
+
+def compute_joint_space(
+    input_spaces: Sequence[gymnasium.Space], *, mode: Literal["concatenate", "product"]
+) -> gymnasium.Space:
+    """Compute the joint space of several spaces (e.g.: the joint action space of several agents).
+
+    The ``mode`` defines how the spaces are combined:
+
+    * ``"concatenate"``: A joint sample is the concatenation of the samples of the given spaces, in the given order
+      (e.g.: the joint action used as input by a centralized critic).
+
+      * If all the spaces are :py:class:`~gymnasium.spaces.Box`, the result is a ``Box`` (``float32``)
+        whose limits are the concatenation of the flattened limits of the given spaces.
+      * If all the spaces are :py:class:`~gymnasium.spaces.Discrete` or :py:class:`~gymnasium.spaces.MultiDiscrete`,
+        the result is a ``MultiDiscrete`` whose number of values (and start) per dimension are the concatenation
+        of the flattened ones of the given spaces.
+      * Otherwise (e.g.: mixed or composite spaces), the result is a :py:class:`~gymnasium.spaces.Tuple`
+        of the given spaces.
+
+    * ``"product"``: A joint sample is the index of the combination of the samples of the given spaces
+      (e.g.: the joint action for which a centralized critic outputs a value). All the spaces must be discrete:
+      :py:class:`~gymnasium.spaces.Discrete`, :py:class:`~gymnasium.spaces.MultiDiscrete`, or composite spaces
+      (:py:class:`~gymnasium.spaces.Tuple` and :py:class:`~gymnasium.spaces.Dict`) of them. The result is a
+      ``Discrete`` (with ``start`` equal to ``0``) whose size is the product of the number of values of every
+      discrete dimension ``n_i``, in the given order (``Tuple`` spaces are flattened in their order and ``Dict`` spaces
+      in the sorted order of their keys, as in :py:func:`flatten_tensorized_space`).
+      The joint index is ``sum_i (a_i - start_i) * prod_{j < i} n_j`` (little-endian mixed radix).
+
+    :param input_spaces: Spaces to combine (e.g.: the action spaces of the agents).
+    :param mode: How the spaces are combined: ``"concatenate"`` or ``"product"``.
+
+    :return: Joint space.
+
+    :raises ValueError: The given sequence is empty, the mode is not supported,
+        or (``"product"`` mode) the given spaces contain non-discrete spaces.
+    """
+    if not input_spaces:
+        raise ValueError("At least one space is required to compute the joint space")
+    # concatenation
+    if mode == "concatenate":
+        # - Box
+        if all(isinstance(space, spaces.Box) for space in input_spaces):
+            return spaces.Box(
+                low=np.concatenate([space.low.flatten() for space in input_spaces]).astype(np.float32),
+                high=np.concatenate([space.high.flatten() for space in input_spaces]).astype(np.float32),
+                dtype=np.float32,
+            )
+        # - Discrete and MultiDiscrete
+        if all(isinstance(space, (spaces.Discrete, spaces.MultiDiscrete)) for space in input_spaces):
+            nvecs = [
+                np.asarray(space.n if isinstance(space, spaces.Discrete) else space.nvec) for space in input_spaces
+            ]
+            # MultiDiscrete's start is only available for gymnasium >= 1.0
+            starts = [
+                np.broadcast_to(getattr(space, "start", 0), nvec.shape) for space, nvec in zip(input_spaces, nvecs)
+            ]
+            nvec = np.concatenate([nvec.flatten() for nvec in nvecs])
+            start = np.concatenate([start.flatten() for start in starts])
+            if np.any(start):
+                return spaces.MultiDiscrete(nvec=nvec, start=start)
+            return spaces.MultiDiscrete(nvec=nvec)
+        # - mixed or composite (Tuple and Dict) spaces: the given spaces are kept as they are
+        return spaces.Tuple(input_spaces)
+    # product
+    if mode == "product":
+
+        def _num_discrete_values(space: gymnasium.Space) -> int:
+            # - Discrete
+            if isinstance(space, spaces.Discrete):
+                return int(space.n)
+            # - MultiDiscrete
+            elif isinstance(space, spaces.MultiDiscrete):
+                return math.prod(int(n) for n in space.nvec.flatten())
+            # - Tuple
+            elif isinstance(space, spaces.Tuple):
+                return math.prod(_num_discrete_values(s) for s in space)
+            # - Dict
+            elif isinstance(space, spaces.Dict):
+                return math.prod(_num_discrete_values(s) for s in space.values())
+            raise ValueError(f"The joint space ('product' mode) is only supported for discrete spaces, got: {space}")
+
+        return spaces.Discrete(math.prod(_num_discrete_values(space) for space in input_spaces))
+    raise ValueError(f"Unsupported joint space mode: {mode}. Supported modes: 'concatenate', 'product'")

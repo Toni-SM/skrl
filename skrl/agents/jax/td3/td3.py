@@ -1,3 +1,5 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false
+
 from __future__ import annotations
 
 from typing import Any
@@ -15,6 +17,7 @@ from skrl.memories.jax import Memory
 from skrl.models.jax import Model
 from skrl.resources.optimizers.jax import Adam
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.jax.types import Device, Tensor
 from skrl.utils.spaces.jax import compute_space_limits
 
 from .td3_cfg import TD3_CFG
@@ -23,20 +26,20 @@ from .td3_cfg import TD3_CFG
 # https://jax.readthedocs.io/en/latest/faq.html#strategy-1-jit-compiled-helper-function
 @jax.jit
 def _apply_exploration_noise(
-    actions: jax.Array, noises: jax.Array, min_actions: jax.Array, max_actions: jax.Array, scale: float
-) -> jax.Array:
+    actions: Tensor, noises: Tensor, min_actions: Tensor, max_actions: Tensor, scale: float
+) -> Tensor:
     noises = noises.at[:].multiply(scale)
     return jnp.clip(actions + noises, min=min_actions, max=max_actions), noises
 
 
 @jax.jit
 def _apply_smooth_regularization_noise(
-    actions: jax.Array,
-    noises: jax.Array,
-    min_actions: jax.Array,
-    max_actions: jax.Array,
+    actions: Tensor,
+    noises: Tensor,
+    min_actions: Tensor,
+    max_actions: Tensor,
     smooth_regularization_clip: float,
-) -> jax.Array:
+) -> Tensor:
     noises = jnp.clip(noises, min=-smooth_regularization_clip, max=smooth_regularization_clip)
     return jnp.clip(actions + noises, min=min_actions, max=max_actions)
 
@@ -47,11 +50,11 @@ def _update_critic(
     critic_1_state_dict,
     critic_2_act,
     critic_2_state_dict,
-    target_q1_values: jax.Array,
-    target_q2_values: jax.Array,
-    inputs: dict[str, jax.Array],
-    sampled_rewards: jax.Array,
-    sampled_terminated: jax.Array,
+    target_q1_values: Tensor,
+    target_q2_values: Tensor,
+    inputs: dict[str, Tensor],
+    sampled_rewards: Tensor,
+    sampled_terminated: Tensor,
     discount_factor: float,
 ):
     # compute target values
@@ -64,14 +67,21 @@ def _update_critic(
         critic_loss = ((critic_values - target_values) ** 2).mean()
         return critic_loss, critic_values
 
-    (critic_1_loss, critic_1_values), grad = jax.value_and_grad(_critic_loss, has_aux=True)(
+    (critic_1_loss, critic_1_values), critic_1_grad = jax.value_and_grad(_critic_loss, has_aux=True)(
         critic_1_state_dict.params, critic_1_act, "critic_1"
     )
-    (critic_2_loss, critic_2_values), grad = jax.value_and_grad(_critic_loss, has_aux=True)(
+    (critic_2_loss, critic_2_values), critic_2_grad = jax.value_and_grad(_critic_loss, has_aux=True)(
         critic_2_state_dict.params, critic_2_act, "critic_2"
     )
 
-    return grad, critic_1_loss + critic_2_loss, critic_1_values, critic_2_values, target_values
+    return (
+        critic_1_grad,
+        critic_2_grad,
+        critic_1_loss + critic_2_loss,
+        critic_1_values,
+        critic_2_values,
+        target_values,
+    )
 
 
 @functools.partial(jax.jit, static_argnames=("policy_act", "critic_1_act"))
@@ -98,7 +108,7 @@ class TD3(Agent):
         observation_space: gymnasium.Space | None = None,
         state_space: gymnasium.Space | None = None,
         action_space: gymnasium.Space | None = None,
-        device: str | jax.Device | None = None,
+        device: Device = None,
         cfg: TD3_CFG | dict = {},
     ) -> None:
         """Twin Delayed DDPG (TD3).
@@ -127,12 +137,12 @@ class TD3(Agent):
         )
 
         # models
-        self.policy = self.models.get("policy", None)
-        self.target_policy = self.models.get("target_policy", None)
-        self.critic_1 = self.models.get("critic_1", None)
-        self.critic_2 = self.models.get("critic_2", None)
-        self.target_critic_1 = self.models.get("target_critic_1", None)
-        self.target_critic_2 = self.models.get("target_critic_2", None)
+        self.policy = self.models.get("policy")
+        self.target_policy = self.models.get("target_policy")
+        self.critic_1 = self.models.get("critic_1")
+        self.critic_2 = self.models.get("critic_2")
+        self.target_critic_1 = self.models.get("target_critic_1")
+        self.target_critic_2 = self.models.get("target_critic_2")
 
         # checkpoint models
         self.checkpoint_modules["policy"] = self.policy
@@ -199,13 +209,9 @@ class TD3(Agent):
             self.policy_scheduler = self.cfg.learning_rate_scheduler[0]
             self.critic_scheduler = self.cfg.learning_rate_scheduler[1]
             if self.policy_scheduler is not None:
-                self.policy_scheduler = self.cfg.learning_rate_scheduler[0](
-                    **self.cfg.learning_rate_scheduler_kwargs[0]
-                )
+                self.policy_scheduler = self.policy_scheduler(**self.cfg.learning_rate_scheduler_kwargs[0])
             if self.critic_scheduler is not None:
-                self.critic_scheduler = self.cfg.learning_rate_scheduler[1](
-                    **self.cfg.learning_rate_scheduler_kwargs[1]
-                )
+                self.critic_scheduler = self.critic_scheduler(**self.cfg.learning_rate_scheduler_kwargs[1])
 
         # set up target networks
         if self.target_policy is not None and self.target_critic_1 is not None and self.target_critic_2 is not None:
@@ -281,8 +287,8 @@ class TD3(Agent):
             self.target_critic_2.apply = jax.jit(self.target_critic_2.apply, static_argnums=2)
 
     def act(
-        self, observations: jax.Array, states: jax.Array | None, *, timestep: int, timesteps: int
-    ) -> tuple[jax.Array, dict[str, Any]]:
+        self, observations: Tensor, states: Tensor | None, *, timestep: int, timesteps: int
+    ) -> tuple[Tensor, dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -319,14 +325,16 @@ class TD3(Agent):
     def record_transition(
         self,
         *,
-        observations: jax.Array,
-        states: jax.Array,
-        actions: jax.Array,
-        rewards: jax.Array,
-        next_observations: jax.Array,
-        next_states: jax.Array,
-        terminated: jax.Array,
-        truncated: jax.Array,
+        observations: Tensor,
+        states: Tensor | None,
+        actions: Tensor,
+        rewards: Tensor,
+        next_observations: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
+        terminated: Tensor,
+        truncated: Tensor,
         infos: Any,
         timestep: int,
         timesteps: int,
@@ -339,6 +347,10 @@ class TD3(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -352,6 +364,8 @@ class TD3(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -408,6 +422,7 @@ class TD3(Agent):
         """
 
         # gradient steps
+        policy_loss = None
         for gradient_step in range(self.cfg.gradient_steps):
 
             # sample a batch from memory
@@ -451,7 +466,7 @@ class TD3(Agent):
             )
 
             # compute critic loss
-            grad, critic_loss, critic_1_values, critic_2_values, target_values = _update_critic(
+            critic_1_grad, critic_2_grad, critic_loss, critic_1_values, critic_2_values, target_values = _update_critic(
                 self.critic_1.act,
                 self.critic_1.state_dict,
                 self.critic_2.act,
@@ -466,12 +481,13 @@ class TD3(Agent):
 
             # optimization step (critic)
             if config.jax.is_distributed:
-                grad = self.critic_1.reduce_parameters(grad)
+                critic_1_grad = self.critic_1.reduce_parameters(critic_1_grad)
+                critic_2_grad = self.critic_2.reduce_parameters(critic_2_grad)
             self.critic_1_optimizer = self.critic_1_optimizer.step(
-                grad=grad, model=self.critic_1, lr=self.critic_learning_rate if self.critic_scheduler else None
+                grad=critic_1_grad, model=self.critic_1, lr=self.critic_learning_rate if self.critic_scheduler else None
             )
             self.critic_2_optimizer = self.critic_2_optimizer.step(
-                grad=grad, model=self.critic_2, lr=self.critic_learning_rate if self.critic_scheduler else None
+                grad=critic_2_grad, model=self.critic_2, lr=self.critic_learning_rate if self.critic_scheduler else None
             )
 
             # delayed update
@@ -479,8 +495,13 @@ class TD3(Agent):
             if not self._update_counter % self.cfg.policy_delay:
 
                 # compute policy (actor) loss
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss = _update_policy(
-                    self.policy.act, self.critic_1.act, self.policy.state_dict, self.critic_1.state_dict, inputs
+                    self.policy.act,
+                    self.critic_1.act,
+                    self.policy.state_dict,
+                    self.critic_1.state_dict,
+                    {**inputs, "key": config.jax.generate_key()},
                 )
 
                 # optimization step (policy)

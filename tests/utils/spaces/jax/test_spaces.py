@@ -9,6 +9,7 @@ import jax
 import numpy as np
 
 from skrl.utils.spaces.jax import (
+    compute_joint_space,
     compute_space_limits,
     compute_space_size,
     convert_gym_space,
@@ -141,6 +142,81 @@ def test_compute_space_limits(capsys):
     assert low is None and high is None
 
 
+def test_compute_joint_space(capsys):
+    # concatenate: Box spaces
+    space = compute_joint_space(
+        [gymnasium.spaces.Box(low=-1, high=1, shape=(2, 2)), gymnasium.spaces.Box(low=-2, high=2, shape=(1,))],
+        mode="concatenate",
+    )
+    assert isinstance(space, gymnasium.spaces.Box) and space.shape == (5,) and space.dtype == np.float32
+    assert (space.low == np.array([-1, -1, -1, -1, -2])).all() and (space.high == np.array([1, 1, 1, 1, 2])).all()
+
+    # concatenate: Discrete and MultiDiscrete spaces
+    space = compute_joint_space(
+        [
+            gymnasium.spaces.Discrete(n=4),
+            gymnasium.spaces.Discrete(n=3, start=-1),
+            gymnasium.spaces.MultiDiscrete(nvec=[[2, 5]], start=[[1, 0]]),
+        ],
+        mode="concatenate",
+    )
+    assert isinstance(space, gymnasium.spaces.MultiDiscrete)
+    assert (space.nvec == np.array([4, 3, 2, 5])).all() and (space.start == np.array([0, -1, 1, 0])).all()
+    space = compute_joint_space(
+        [gymnasium.spaces.Discrete(n=4), gymnasium.spaces.MultiDiscrete(nvec=[2, 3])], mode="concatenate"
+    )
+    assert space == gymnasium.spaces.MultiDiscrete(nvec=[4, 2, 3])
+
+    # concatenate: mixed and composite spaces
+    for spaces in [
+        [gymnasium.spaces.Box(low=-1, high=1, shape=(2,)), gymnasium.spaces.Discrete(n=3)],
+        [
+            gymnasium.spaces.Box(low=-1, high=1, shape=(2,)),
+            gymnasium.spaces.Tuple((gymnasium.spaces.Discrete(n=2), gymnasium.spaces.Box(low=0, high=1, shape=(1,)))),
+        ],
+        [
+            gymnasium.spaces.Dict(
+                {"a": gymnasium.spaces.Box(low=-1, high=1, shape=(2,)), "b": gymnasium.spaces.Discrete(n=3)}
+            ),
+            gymnasium.spaces.Dict({"a": gymnasium.spaces.Box(low=-1, high=1, shape=(1,))}),
+        ],
+    ]:
+        assert compute_joint_space(spaces, mode="concatenate") == gymnasium.spaces.Tuple(spaces)
+
+    # product
+    space = compute_joint_space([gymnasium.spaces.Discrete(n=4), gymnasium.spaces.Discrete(n=3)], mode="product")
+    assert space == gymnasium.spaces.Discrete(n=12)
+    space = compute_joint_space(
+        [
+            gymnasium.spaces.Discrete(n=4, start=2),
+            gymnasium.spaces.MultiDiscrete(nvec=[[2, 3], [4, 5]]),
+            gymnasium.spaces.Tuple(
+                (
+                    gymnasium.spaces.Discrete(n=2),
+                    gymnasium.spaces.Dict(
+                        {
+                            "a": gymnasium.spaces.Discrete(n=3),
+                            "b": gymnasium.spaces.Tuple((gymnasium.spaces.Discrete(n=7),)),
+                        }
+                    ),
+                )
+            ),
+        ],
+        mode="product",
+    )
+    assert space == gymnasium.spaces.Discrete(n=4 * 2 * 3 * 4 * 5 * 2 * 3 * 7)
+
+    # unsupported
+    for spaces, mode in [
+        ([], "concatenate"),
+        ([], "product"),
+        ([gymnasium.spaces.Box(low=-1, high=1, shape=(2,)), gymnasium.spaces.Discrete(n=3)], "product"),
+        ([gymnasium.spaces.Discrete(n=3)], "unknown"),
+    ]:
+        with pytest.raises(ValueError):
+            compute_joint_space(spaces, mode=mode)
+
+
 @hypothesis.given(space=gymnasium_space_stategy())
 @hypothesis.settings(
     suppress_health_check=[hypothesis.HealthCheck.function_scoped_fixture],
@@ -234,6 +310,31 @@ def test_sample_space(capsys, space: gymnasium.spaces.Space, batch_size: int):
     check_sampled_space(space, sampled_space, batch_size, backend="native")
 
 
+@pytest.mark.parametrize("backend", ["numpy", "native"])
+@pytest.mark.parametrize(
+    "space",
+    [
+        gymnasium.spaces.Box(low=-1, high=1, shape=(3,)),
+        gymnasium.spaces.Discrete(100),
+        gymnasium.spaces.MultiDiscrete([100, 100]),
+    ],
+    ids=["Box", "Discrete", "MultiDiscrete"],
+)
+def test_sample_space_advances_random_state(space: gymnasium.spaces.Space, backend: str):
+    def sample() -> np.ndarray:
+        x = sample_space(space, batch_size=8, backend=backend)
+        return np.asarray(x)
+
+    space.seed(0)
+    first = sample()
+    second = sample()
+    assert not np.array_equal(first, second)
+    # reseeding the space replays the same sequence of batches
+    space.seed(0)
+    assert np.array_equal(sample(), first)
+    assert np.array_equal(sample(), second)
+
+
 @hypothesis.given(space=gymnasium_space_stategy())
 @hypothesis.settings(
     suppress_health_check=[hypothesis.HealthCheck.function_scoped_fixture],
@@ -294,9 +395,11 @@ def test_convert_gym_space(capsys, space: gym.spaces.Space):
         elif isinstance(gym_space, gym.spaces.Discrete):
             assert isinstance(gymnasium_space, gymnasium.spaces.Discrete)
             assert gym_space.n == gymnasium_space.n
+            assert gym_space.start == gymnasium_space.start
         elif isinstance(gym_space, gym.spaces.MultiDiscrete):
             assert isinstance(gymnasium_space, gymnasium.spaces.MultiDiscrete)
             assert np.all(gym_space.nvec) == np.all(gymnasium_space.nvec)
+            assert gym_space.dtype == gymnasium_space.dtype
         elif isinstance(gym_space, gym.spaces.Tuple):
             assert isinstance(gymnasium_space, gymnasium.spaces.Tuple)
             assert len(gym_space) == len(gymnasium_space)

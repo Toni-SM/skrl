@@ -39,12 +39,15 @@ def test_env(capsys: pytest.CaptureFixture):
     for _ in range(2):
         observation, info = env.reset()
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
         assert isinstance(info, Mapping)
         assert state is None
+        assert final_observation is observation and final_state is None
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
             assert isinstance(reward, torch.Tensor) and reward.shape == torch.Size([num_envs, 1])
@@ -52,6 +55,8 @@ def test_env(capsys: pytest.CaptureFixture):
             assert isinstance(truncated, torch.Tensor) and truncated.shape == torch.Size([num_envs, 1])
             assert isinstance(info, Mapping)
             assert state is None
+            # no episode ended: the final observations/states are the current ones
+            assert final_observation is observation and final_state is None
 
     env.close()
 
@@ -65,7 +70,13 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
     assert isinstance(wrap_env(None, "gym"), GymWrapper)
 
     # load wrap the environment
-    original_env = gym.vector.make("Pendulum-v1", num_envs=num_envs, asynchronous=(vectorization_mode == "async"))
+    # the episodes end (time limit) after 2 or 3 steps, depending on the sub-environment
+    env_fns = [
+        lambda i=i: gym.wrappers.TimeLimit(gym.make("Pendulum-v1"), max_episode_steps=2 + i % 2)
+        for i in range(num_envs)
+    ]
+    vector_env_class = gym.vector.AsyncVectorEnv if vectorization_mode == "async" else gym.vector.SyncVectorEnv
+    original_env = vector_env_class(env_fns)
     env = wrap_env(original_env, "auto")
     assert isinstance(env, GymWrapper)
     env = wrap_env(original_env, "gym")
@@ -88,13 +99,16 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
         state = env.state()
         observation, info = env.reset()  # edge case: vectorized environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, 3])
         assert isinstance(info, Mapping)
         assert state is None
+        assert final_observation is observation and final_state is None
         for _ in range(3):
             try:
                 observation, reward, terminated, truncated, info = env.step(action)
                 state = env.state()
+                final_observation, final_state = env.final()
             except Exception as e:
                 if sys.platform.startswith("win"):
                     continue
@@ -106,6 +120,18 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
             assert isinstance(truncated, torch.Tensor) and truncated.shape == torch.Size([num_envs, 1])
             assert isinstance(info, Mapping)
             assert state is None
+            # vectorized environments are auto-reset in the same step in which their episodes end: the final observation
+            # of the environments whose episodes ended (time limit) is not the reset one
+            dones = (terminated | truncated).view(-1)
+            if dones.any():
+                assert isinstance(final_observation, torch.Tensor) and final_observation.shape == torch.Size(
+                    [num_envs, 3]
+                )
+                assert (final_observation[dones] != observation[dones]).any(dim=-1).all()
+                assert torch.equal(final_observation[~dones], observation[~dones])
+            else:
+                assert final_observation is observation
+            assert final_state is None
 
     try:
         env.close()

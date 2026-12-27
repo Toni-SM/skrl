@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import logging
 import os
 import sys
 
 import numpy as np
+
+
+if TYPE_CHECKING:
+    import jax
+    import torch
+    import warp
 
 
 __all__ = ["__version__", "logger", "config"]
@@ -71,7 +79,7 @@ class _Config(object):
                     torch.cuda.set_device(self._local_rank)
 
             @staticmethod
-            def parse_device(device: str | "torch.device" | None, validate: bool = True) -> "torch.device":
+            def parse_device(device: str | torch.device | None, validate: bool = True) -> torch.device:
                 """Parse the input device and return a :py:class:`~torch.device` instance.
 
                 :param device: Device specification. If the specified device is ``None`` or it cannot be resolved,
@@ -105,7 +113,7 @@ class _Config(object):
                 return _device
 
             @property
-            def device(self) -> "torch.device":
+            def device(self) -> torch.device:
                 """Default device.
 
                 The default device, unless specified, is ``cuda:0`` (or ``cuda:LOCAL_RANK`` in a distributed environment)
@@ -115,7 +123,7 @@ class _Config(object):
                 return self._device
 
             @device.setter
-            def device(self, device: str | "torch.device") -> None:
+            def device(self, device: str | torch.device) -> None:
                 self._device = device
 
             @property
@@ -170,7 +178,10 @@ class _Config(object):
         class JAX(object):
             def __init__(self) -> None:
                 """JAX configuration."""
-                self._key = np.array([0, 0], dtype=np.uint32)
+                self._key: np.ndarray | jax.Array = np.array([0, 0], dtype=np.uint32)
+                self._key_count = 0  # number of keys generated from the current key (see `generate_key`)
+                self._uncommitted_key: jax.Array | None = None  # uncommitted copy of the key (see `generate_key`)
+                self._fold_in: Any = None  # compiled function (see `generate_key`)
                 # distributed config (based on torch.distributed, since JAX doesn't implement it)
                 # JAX doesn't automatically start multiple processes from a single program invocation
                 # https://jax.readthedocs.io/en/latest/multi_process.html#launching-jax-processes
@@ -204,8 +215,26 @@ class _Config(object):
                     except Exception as e:
                         logger.warning(f"Failed to get the device local to process with index/rank {self._rank}: {e}")
 
+            def _uncommit_key(self, key: jax.Array) -> jax.Array:
+                """Get a copy of the PRNG key, in the default device, that is not committed to any device.
+
+                Committed keys can only be used along with data (e.g.: models' parameters) in the same device.
+
+                :param key: PRNG key (raw or typed).
+
+                :return: PRNG key.
+                """
+                import jax
+
+                # evaluate eagerly to avoid returning a tracer if called under JIT
+                with jax.ensure_compile_time_eval(), jax.default_device(self.device):
+                    if jax.numpy.issubdtype(key.dtype, jax.dtypes.prng_key):
+                        data = jax.numpy.asarray(jax.device_get(jax.random.key_data(key)))
+                        return jax.random.wrap_key_data(data, impl=jax.random.key_impl(key))
+                    return jax.numpy.asarray(jax.device_get(key))
+
             @staticmethod
-            def parse_device(device: str | "jax.Device" | None) -> "jax.Device":
+            def parse_device(device: str | jax.Device | None) -> jax.Device:
                 """Parse the input device and return a :py:class:`~jax.Device` instance.
 
                 .. hint::
@@ -243,7 +272,7 @@ class _Config(object):
                 return jax.devices()[0]
 
             @property
-            def device(self) -> "jax.Device":
+            def device(self) -> jax.Device:
                 """Default device.
 
                 The default device, unless specified, is ``cuda:0`` if CUDA is available, ``cpu`` otherwise.
@@ -253,34 +282,80 @@ class _Config(object):
                 return self._device
 
             @device.setter
-            def device(self, device: str | "jax.Device") -> None:
+            def device(self, device: str | jax.Device) -> None:
                 self._device = device
                 if not isinstance(self._key, np.ndarray):
-                    import jax
-
-                    self._key = np.asarray(jax.device_get(self._key))
+                    self._key = self._uncommit_key(self._key)
+                self._uncommitted_key = None
 
             @property
-            def key(self) -> "jax.Array":
+            def key(self) -> jax.Array:
                 """Pseudo-random number generator (PRNG) key.
 
                 Key is formatted as 32-bit unsigned integer and the default device is used.
+
+                .. note::
+
+                    Do not use this key directly to generate random numbers, use :py:meth:`generate_key` instead.
+                    Setting this property restarts the sequence of keys returned by :py:meth:`generate_key`. Therefore,
+                    set it (e.g.: seed) once, before creating the models and noises.
                 """
                 if isinstance(self._key, np.ndarray):
                     try:
                         import jax
 
-                        with jax.default_device(self.device):
+                        # evaluate eagerly to avoid storing a tracer if the key is first read under JIT
+                        with jax.ensure_compile_time_eval(), jax.default_device(self.device):
                             self._key = jax.random.PRNGKey(self._key[1])
                     except ImportError:
                         pass
                 return self._key
 
             @key.setter
-            def key(self, value: int | np.ndarray | "jax.Array") -> None:
+            def key(self, value: int | float | np.ndarray | jax.Array) -> None:
+                if isinstance(value, (np.integer, np.floating)):
+                    value = value.item()  # out-of-range Python scalars raise an exception instead of wrapping around
                 if isinstance(value, (int, float)):
                     value = np.array([0, value], dtype=np.uint32)
                 self._key = value
+                self._uncommitted_key = None
+                self._key_count = 0
+
+            def generate_key(self) -> jax.Array:
+                """Generate a new pseudo-random number generator (PRNG) key.
+
+                A different key, derived from :py:attr:`key`, is returned on each call.
+                The sequence of keys is the same for a given :py:attr:`key`, and it is restarted when the latter is set.
+
+                .. warning::
+
+                    This method must be called outside JIT-compiled functions. Otherwise, the key will be a constant
+                    for the compiled function, and the same random numbers will be generated on each call.
+                    Pass the key as an argument to the compiled function instead.
+
+                :return: PRNG key.
+
+                Example::
+
+                    >>> # sample different actions on each call of a JIT-compiled function
+                    >>> compiled_function(model.state_dict, {**inputs, "key": config.jax.generate_key()})
+                """
+                import jax
+
+                if self._uncommitted_key is None:
+                    self._uncommitted_key = self._uncommit_key(self.key)
+                if self._fold_in is None:
+                    self._fold_in = jax.jit(jax.random.fold_in)
+                self._key_count += 1
+                with jax.default_device(self.device):
+                    key = self._fold_in(self._uncommitted_key, self._key_count)
+                # the key only depends on constants: it is a tracer only if generated within a compiled function
+                if isinstance(key, jax.core.Tracer):
+                    logger.warning(
+                        "PRNG key generated within a JIT-compiled function: the same random numbers will be generated "
+                        "on each call. Pass a different key (`config.jax.generate_key()`) as an argument instead"
+                    )
+                return key
 
             @property
             def local_rank(self) -> int:
@@ -313,7 +388,7 @@ class _Config(object):
                 return self._world_size
 
             @property
-            def coordinator_address(self) -> int:
+            def coordinator_address(self) -> str:
                 """IP address and port where process 0 will start a JAX service.
 
                 This property reads from the ``JAX_COORDINATOR_ADDR:JAX_COORDINATOR_PORT`` environment variables
@@ -353,7 +428,7 @@ class _Config(object):
                     wp.init()
 
             @staticmethod
-            def parse_device(device: str | "warp.Device" | None) -> "warp.Device":
+            def parse_device(device: str | warp.Device | None) -> warp.Device:
                 """Parse the input device and return a :py:class:`~warp.Device` instance.
 
                 :param device: Device specification. If the specified device is ``None`` or it cannot be resolved,
@@ -373,7 +448,7 @@ class _Config(object):
                 return wp.get_device()
 
             @property
-            def device(self) -> "warp.Device":
+            def device(self) -> warp.Device:
                 """Default device.
 
                 The default device, unless specified, is ``cuda`` if CUDA is available, ``cpu`` otherwise.
@@ -382,7 +457,7 @@ class _Config(object):
                 return self._device
 
             @device.setter
-            def device(self, device: str | "warp.Device") -> None:
+            def device(self, device: str | warp.Device) -> None:
                 self._device = device
 
             @property

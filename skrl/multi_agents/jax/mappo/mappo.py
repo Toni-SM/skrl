@@ -1,3 +1,4 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
 from typing import Any
@@ -16,6 +17,7 @@ from skrl.multi_agents.jax import MultiAgent
 from skrl.resources.optimizers.jax import Adam
 from skrl.resources.schedulers.jax import KLAdaptiveLR
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.jax.types import Device, Tensor
 
 from .mappo_cfg import MAPPO_CFG
 
@@ -23,15 +25,15 @@ from .mappo_cfg import MAPPO_CFG
 # https://jax.readthedocs.io/en/latest/faq.html#strategy-1-jit-compiled-helper-function
 @functools.partial(jax.jit, static_argnames=("time_limit_bootstrap",))
 def _compute_gae(
-    rewards: jax.Array,
-    terminated: jax.Array,
-    truncated: jax.Array,
-    values: jax.Array,
-    last_values: jax.Array,
+    rewards: Tensor,
+    terminated: Tensor,
+    truncated: Tensor,
+    values: Tensor,
+    last_values: Tensor,
     discount_factor: float = 0.99,
     lambda_coefficient: float = 0.95,
     time_limit_bootstrap: bool = False,
-) -> jax.Array:
+) -> Tensor:
     advantage = 0
     advantages = jnp.zeros_like(rewards)
     not_done = jnp.logical_not(jnp.logical_or(terminated, truncated) if time_limit_bootstrap else terminated)
@@ -125,7 +127,7 @@ class MAPPO(MultiAgent):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | jax.Device | None = None,
+        device: Device = None,
         cfg: MAPPO_CFG | dict = {},
     ) -> None:
         """Multi-Agent Proximal Policy Optimization (MAPPO).
@@ -157,8 +159,8 @@ class MAPPO(MultiAgent):
         )
 
         # models
-        self.policies = {uid: self.models[uid].get("policy", None) for uid in self.possible_agents}
-        self.values = {uid: self.models[uid].get("value", None) for uid in self.possible_agents}
+        self.policies = {uid: self.models[uid].get("policy") for uid in self.possible_agents}
+        self.values = {uid: self.models[uid].get("value") for uid in self.possible_agents}
 
         # checkpoint models
         for uid in self.possible_agents:
@@ -286,8 +288,8 @@ class MAPPO(MultiAgent):
                 self.values[uid].apply = jax.jit(self.values[uid].apply, static_argnums=2)
 
     def act(
-        self, observations: dict[str, jax.Array], states: dict[str, jax.Array | None], *, timestep: int, timesteps: int
-    ) -> tuple[dict[str, jax.Array], dict[str, Any]]:
+        self, observations: dict[str, Tensor], states: dict[str, Tensor | None], *, timestep: int, timesteps: int
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -308,11 +310,6 @@ class MAPPO(MultiAgent):
                 "observations": self._observation_preprocessor[uid](observations[uid]),
                 "states": self._state_preprocessor[uid](states[uid]),
             }
-            # sample random actions
-            # TODO, check for stochasticity
-            if timestep < self.cfg.random_timesteps:
-                actions[uid], outputs[uid] = self.policies[uid].random_act(inputs, role="policy")
-
             # sample stochastic actions
             actions[uid], outputs[uid] = self.policies[uid].act(inputs, role="policy")
             log_prob[uid] = outputs[uid]["log_prob"]
@@ -329,14 +326,16 @@ class MAPPO(MultiAgent):
     def record_transition(
         self,
         *,
-        observations: dict[str, jax.Array],
-        states: dict[str, jax.Array | None],
-        actions: dict[str, jax.Array],
-        rewards: dict[str, jax.Array],
-        next_observations: dict[str, jax.Array],
-        next_states: dict[str, jax.Array],
-        terminated: dict[str, jax.Array],
-        truncated: dict[str, jax.Array],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -349,6 +348,10 @@ class MAPPO(MultiAgent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -362,6 +365,8 @@ class MAPPO(MultiAgent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -381,8 +386,8 @@ class MAPPO(MultiAgent):
                 # time-limit (truncation) bootstrapping
                 if self.cfg.time_limit_bootstrap[uid] and truncated[uid].any():
                     inputs = {
-                        "observations": self._observation_preprocessor[uid](next_observations[uid]),
-                        "states": self._state_preprocessor[uid](next_states[uid]),
+                        "observations": self._observation_preprocessor[uid](final_observations[uid]),
+                        "states": self._state_preprocessor[uid](final_states[uid]),
                     }
                     next_values, _ = self.values[uid].act(inputs, role="value")
                     next_values = self._value_preprocessor[uid](next_values, inverse=True)
@@ -417,7 +422,7 @@ class MAPPO(MultiAgent):
         """
         if self.training:
             self._rollout += 1
-            if not self._rollout % self.cfg.rollouts and timestep >= self.cfg.learning_starts:
+            if not self._rollout % self.cfg.rollouts:
                 with ScopedTimer() as timer:
                     self.enable_models_training_mode(True)
                     for uid in self.possible_agents:
@@ -468,6 +473,7 @@ class MAPPO(MultiAgent):
         cumulative_policy_loss = 0
         cumulative_entropy_loss = 0
         cumulative_value_loss = 0
+        stddev = None
 
         # learning epochs
         for epoch in range(self.cfg.learning_epochs[uid]):
@@ -492,10 +498,11 @@ class MAPPO(MultiAgent):
                 }
 
                 # compute policy loss
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss, entropy_loss, kl_divergence, stddev = _update_policy(
                     policy.act,
                     policy.state_dict,
-                    {**inputs, "taken_actions": sampled_actions},
+                    {**inputs, "taken_actions": sampled_actions, "key": config.jax.generate_key()},
                     sampled_log_prob,
                     sampled_advantages,
                     self.cfg.ratio_clip[uid],
@@ -547,6 +554,7 @@ class MAPPO(MultiAgent):
 
             # update learning rate
             # - compute KL for KL adaptive learning rate scheduler
+            kl = 0.0
             if self.policy_scheduler_type[uid] is KLAdaptiveLR or self.value_scheduler_type[uid] is KLAdaptiveLR:
                 kl = np.mean(kl_divergences)
                 # reduce (collect from all workers/processes) KL in distributed runs
@@ -588,6 +596,6 @@ class MAPPO(MultiAgent):
         self.track_data(f"Policy / Standard deviation ({uid})", stddev.mean().item())
 
         if self.policy_scheduler[uid]:
-            self.track_data("Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
+            self.track_data(f"Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
         if self.value_scheduler[uid]:
-            self.track_data("Learning / Value learning rate ({uid})", self.value_learning_rate[uid])
+            self.track_data(f"Learning / Value learning rate ({uid})", self.value_learning_rate[uid])

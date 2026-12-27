@@ -1,6 +1,7 @@
+# pyright: reportIndexIssue=false, reportOptionalSubscript=false, reportCallIssue=false, reportOptionalCall=false
 from __future__ import annotations
 
-from typing import Callable
+from typing import Callable, Literal
 
 import dataclasses
 
@@ -99,12 +100,6 @@ class IPPO_CFG(MultiAgentCfg):
     See :ref:`preprocessors` for more details.
     """
 
-    random_timesteps: int = 0
-    """Number of random exploration (sampling random actions) steps to perform before sampling actions from the policy."""
-
-    learning_starts: int = 0
-    """Number of steps to perform before calling the algorithm update function."""
-
     grad_norm_clip: float | dict[str, float] = 0.5
     """Clipping coefficient for the gradients by their global norm.
 
@@ -126,6 +121,21 @@ class IPPO_CFG(MultiAgentCfg):
     value_loss_scale: float | dict[str, float] = 2.5
     """Value loss scaling factor."""
 
+    value_loss_type: Literal["mse", "huber"] | dict[str, Literal["mse", "huber"]] = "mse"
+    """Loss function used to compute the value loss.
+
+    * ``"mse"``: Mean squared error (:py:func:`torch.nn.functional.mse_loss`).
+    * ``"huber"``: Huber loss (:py:func:`torch.nn.functional.huber_loss`): ``0.5 * error**2`` for absolute errors
+      less than or equal to ``huber_delta``, and ``huber_delta * (|error| - 0.5 * huber_delta)`` otherwise.
+      Note that, in its quadratic region, it is half the mean squared error.
+    """
+
+    huber_delta: float | dict[str, float] = 1.0
+    """Threshold at which the Huber loss changes from quadratic to linear.
+
+    It is only used if ``value_loss_type`` is ``"huber"``, and it must be greater than 0.
+    """
+
     kl_threshold: float | dict[str, float] = 0.0
     """KL-divergence threshold for early stopping."""
 
@@ -138,13 +148,20 @@ class IPPO_CFG(MultiAgentCfg):
     mixed_precision: bool = False
     """Whether to enable automatic mixed precision for higher performance."""
 
-    def expand(self, *, possible_agents: list[str]) -> None:
+    def expand(self, *, possible_agents: list[str], immutable: list[str] = []) -> None:
         """Expand the configuration."""
         super().expand(
             possible_agents=possible_agents,
-            immutable=["learning_starts", "mixed_precision", "random_timesteps", "rewards_shaper", "rollouts"],
+            immutable=["mixed_precision", "rewards_shaper", "rollouts", *immutable],
         )
         for uid in possible_agents:
+            # value loss type
+            if self.value_loss_type[uid] not in ("mse", "huber"):
+                raise ValueError(f"Unknown value loss type ({self.value_loss_type[uid]}) for agent '{uid}'")
+            if self.value_loss_type[uid] == "huber" and self.huber_delta[uid] <= 0:
+                raise ValueError(
+                    f"The Huber delta must be greater than 0, got {self.huber_delta[uid]} for agent '{uid}'"
+                )
             # learning rate
             if not isinstance(self.learning_rate[uid], (tuple, list)):
                 self.learning_rate[uid] = (self.learning_rate[uid], self.learning_rate[uid])

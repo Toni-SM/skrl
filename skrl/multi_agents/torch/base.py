@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, Sequence
 
 import collections
 import copy
@@ -17,6 +17,7 @@ import torch
 from skrl import config, logger
 from skrl.memories.torch import Memory
 from skrl.models.torch import Model
+from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.tensorboard import SummaryWriter
 
 
@@ -76,8 +77,19 @@ class MultiAgentCfg(ABC):
         return True
 
     def expand(self, *, possible_agents: list[str], immutable: list[str] = []) -> None:
-        """Expand the configuration."""
-        immutable += ["experiment"]
+        """Expand the configuration.
+
+        Each field (except the immutable ones) is converted to a dictionary mapping each possible agent to its value.
+        A dictionary whose keys include all the possible agents is considered to be already expanded,
+        while a dictionary whose keys do not include any possible agent (e.g.: empty or keyword arguments)
+        is considered to be a single value to be shared by all the agents.
+
+        :param possible_agents: Name of all possible agents the environment could generate.
+        :param immutable: Name of the fields that must not be expanded.
+
+        :raises ValueError: If a dictionary specifies values for only some of the possible agents.
+        """
+        immutable = [*immutable, "experiment"]
         for field in dataclasses.fields(self):
             if field.name in immutable:
                 continue
@@ -85,7 +97,7 @@ class MultiAgentCfg(ABC):
             if isinstance(value, dict):
                 if set(value) >= set(possible_agents):
                     continue
-                elif set(value) < set(possible_agents):
+                elif set(value) & set(possible_agents):
                     raise ValueError(
                         f"Specified keys ({set(value)}) do not match possible agents ({set(possible_agents)})"
                     )
@@ -103,7 +115,7 @@ class MultiAgent(ABC):
         observation_spaces: dict[str, gymnasium.Space] | None = None,
         state_spaces: dict[str, gymnasium.Space] | None = None,
         action_spaces: dict[str, gymnasium.Space] | None = None,
-        device: str | torch.device | None = None,
+        device: Device = None,
     ) -> None:
         """Base class that represent a RL multi-agent/algorithm.
 
@@ -142,7 +154,7 @@ class MultiAgent(ABC):
 
         # data tracking
         self.tracking_data = collections.defaultdict(list)
-        self.write_interval = self.cfg.experiment.write_interval
+        self.write_interval = 0  # resolved from the experiment configuration in `init()`
 
         self._track_rewards = collections.deque(maxlen=100)
         self._track_timesteps = collections.deque(maxlen=100)
@@ -151,7 +163,7 @@ class MultiAgent(ABC):
 
         # checkpoint
         self.checkpoint_modules = {uid: {} for uid in self.possible_agents}
-        self.checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        self.checkpoint_interval = 0  # resolved from the experiment configuration in `init()`
         self.checkpoint_best_modules = {"timestep": 0, "reward": -(2**31), "saved": False, "modules": {}}
 
         # experiment directory
@@ -202,6 +214,91 @@ class MultiAgent(ABC):
         """
         return _module.state_dict() if hasattr(_module, "state_dict") else _module
 
+    def _resolve_shared_models(self, roles: Sequence[str]) -> bool:
+        """Resolve whether the models of the given roles are shared by all the agents or are specific to each agent.
+
+        A role is shared if all the agents hold the same model instance, and it is specific to each agent
+        if every agent holds a distinct instance. Roles for which no agent has a model are ignored.
+        A single-agent setup is considered to be shared.
+
+        :param roles: Name of the model roles (e.g.: ``"critic"``) that must all be shared or all be specific.
+
+        :return: True if the models are shared by all the agents. False if each agent has its own models,
+            or if there are no models for any of the given roles.
+
+        :raises ValueError: If the models are partially shared (or missing for only some of the agents),
+            or if some roles are shared while others are specific to each agent.
+        """
+        shared = {}
+        for role in roles:
+            instances = [self.models[uid].get(role) for uid in self.possible_agents]
+            if all(instance is None for instance in instances):
+                continue
+            if any(instance is None for instance in instances):
+                missing = [uid for uid, instance in zip(self.possible_agents, instances) if instance is None]
+                raise ValueError(f"Model '{role}' is not defined for the agents {missing}, but it is for the others")
+            num_instances = len({id(instance) for instance in instances})
+            if num_instances not in (1, len(instances)):
+                raise ValueError(
+                    f"Model '{role}' must be either the same instance for all the agents or a distinct instance "
+                    f"for each of them, got {num_instances} distinct instances for {len(instances)} agents"
+                )
+            shared[role] = num_instances == 1
+        if len(set(shared.values())) > 1:
+            raise ValueError(
+                f"Models must be either all shared or all specific to each agent, got: {shared} (True: shared)"
+            )
+        return any(shared.values())
+
+    def _check_shared_settings(
+        self, names: Sequence[str], *, index: int | None = None, note: str | None = None
+    ) -> None:
+        """Check that the given configuration fields have the same value for all the agents.
+
+        This is required for the settings of a model (e.g.: critic) that is shared by all the agents.
+
+        :param names: Name of the (expanded) configuration fields to check.
+        :param index: If specified, only the element at this index of each field is compared
+            (e.g.: the learning rate of a given model when the field is a sequence of learning rates).
+        :param note: Additional explanation appended to the error message.
+
+        :raises ValueError: If the value of any field differs between agents.
+        """
+        first_uid, *other_uids = self.possible_agents
+        for name in names:
+            values = {uid: getattr(self.cfg, name)[uid] for uid in self.possible_agents}
+            label = name
+            if index is not None:
+                values = {uid: value[index] for uid, value in values.items()}
+                label = f"{name}[{index}]"
+            for uid in other_uids:
+                if values[uid] != values[first_uid]:
+                    raise ValueError(
+                        f"Configuration '{label}' must have the same value for all the agents when the model is "
+                        f"shared, got {values[first_uid]!r} ('{first_uid}') and {values[uid]!r} ('{uid}')"
+                        + (f". {note}" if note else "")
+                    )
+
+    @staticmethod
+    def _check_distinct_instances(name: str, instances: dict[str, Any]) -> None:
+        """Check that each agent has its own instance (e.g.: of a policy or memory), not shared with other agents.
+
+        :param name: Name of the instances, used in the error message (e.g.: ``"Model 'policy'"``).
+        :param instances: Instances keyed by agent name. Missing (None) instances are ignored.
+
+        :raises ValueError: If the same instance is given to two or more agents.
+        """
+        owners = {}
+        for uid, instance in instances.items():
+            if instance is None:
+                continue
+            if id(instance) in owners:
+                raise ValueError(
+                    f"{name} must be a distinct instance for each agent, "
+                    f"but agents '{owners[id(instance)]}' and '{uid}' have the same instance"
+                )
+            owners[id(instance)] = uid
+
     def init(self, *, trainer_cfg: dict[str, Any] | None = None) -> None:
         """Initialize the agent.
 
@@ -213,6 +310,13 @@ class MultiAgent(ABC):
         :param trainer_cfg: Trainer configuration.
         """
         trainer_cfg = {} if trainer_cfg is None else dataclasses.asdict(trainer_cfg)
+
+        # resolve the data tracking and checkpointing intervals
+        write_interval = self.cfg.experiment.write_interval
+        checkpoint_interval = self.cfg.experiment.checkpoint_interval
+        timesteps = trainer_cfg.get("timesteps", 0)
+        self.write_interval = int(timesteps / 100) if write_interval == "auto" else write_interval
+        self.checkpoint_interval = int(timesteps / 10) if checkpoint_interval == "auto" else checkpoint_interval
 
         # update agent configuration to avoid duplicated logging/checking in distributed runs
         if config.torch.is_distributed and config.torch.rank:
@@ -244,14 +348,10 @@ class MultiAgent(ABC):
             wandb.init(**wandb_kwargs)
 
         # main entry to log data for consumption and visualization by TensorBoard
-        if self.write_interval == "auto":
-            self.write_interval = int(trainer_cfg.get("timesteps", 0) / 100)
         if self.write_interval > 0:
             self.writer = SummaryWriter(log_dir=self.experiment_dir)
 
         # checkpoint directory creation
-        if self.checkpoint_interval == "auto":
-            self.checkpoint_interval = int(trainer_cfg.get("timesteps", 0) / 10)
         if self.checkpoint_interval > 0:
             os.makedirs(os.path.join(self.experiment_dir, "checkpoints"), exist_ok=True)
 
@@ -339,12 +439,12 @@ class MultiAgent(ABC):
     @abstractmethod
     def act(
         self,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
         *,
         timestep: int,
         timesteps: int,
-    ) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
+    ) -> tuple[dict[str, Tensor], dict[str, Any]]:
         """Process the environment's observations/states to make a decision (actions) using the main policy.
 
         :param observations: Environment observations.
@@ -360,14 +460,16 @@ class MultiAgent(ABC):
     def record_transition(
         self,
         *,
-        observations: dict[str, torch.Tensor],
-        states: dict[str, torch.Tensor | None],
-        actions: dict[str, torch.Tensor],
-        rewards: dict[str, torch.Tensor],
-        next_observations: dict[str, torch.Tensor],
-        next_states: dict[str, torch.Tensor],
-        terminated: dict[str, torch.Tensor],
-        truncated: dict[str, torch.Tensor],
+        observations: dict[str, Tensor],
+        states: dict[str, Tensor | None],
+        actions: dict[str, Tensor],
+        rewards: dict[str, Tensor],
+        next_observations: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
+        terminated: dict[str, Tensor],
+        truncated: dict[str, Tensor],
         infos: dict[str, Any],
         timestep: int,
         timesteps: int,
@@ -386,6 +488,10 @@ class MultiAgent(ABC):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -396,7 +502,7 @@ class MultiAgent(ABC):
             _rewards = sum(rewards.values())
 
             # compute the cumulative sum of the rewards and timesteps
-            if self._cumulative_rewards is None:
+            if self._cumulative_rewards is None or self._cumulative_timesteps is None:
                 self._cumulative_rewards = torch.zeros_like(_rewards, dtype=torch.float32)
                 self._cumulative_timesteps = torch.zeros_like(_rewards, dtype=torch.int32)
 
@@ -486,7 +592,7 @@ class MultiAgent(ABC):
                     logger.warning(f"Skipping modules for '{uid}'. The agent doesn't have such an instance")
                     continue
                 for name, data in modules[uid].items():
-                    module = self.checkpoint_modules[uid].get(name, None)
+                    module = self.checkpoint_modules[uid].get(name)
                     if module is not None:
                         if hasattr(module, "load_state_dict"):
                             module.load_state_dict(data)

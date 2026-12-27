@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from skrl import config
+from skrl.utils.framework.jax.types import Tensor
 from skrl.utils.spaces.jax import compute_space_limits
 
 
@@ -113,15 +113,12 @@ class GaussianMixin:
             else jnp.sum if reduction == "sum" else jnp.prod if reduction == "prod" else None
         )
 
-        self._g_i = 0
-        self._g_key = config.jax.key
-
         # https://flax.readthedocs.io/en/latest/api_reference/flax.errors.html#flax.errors.IncorrectPostInitOverrideError
         flax.linen.Module.__post_init__(self)
 
     def act(
-        self, inputs: dict[str, Any], *, role: str = "", params: jax.Array | None = None
-    ) -> tuple[jax.Array, dict[str, Any]]:
+        self, inputs: dict[str, Any], *, role: str = "", params: Tensor | None = None
+    ) -> tuple[Tensor, dict[str, Any]]:
         """Act stochastically in response to the observations/states of the environment.
 
         :param inputs: Model inputs. The most common keys are:
@@ -129,6 +126,9 @@ class GaussianMixin:
             - ``"observations"``: observation of the environment used to make the decision.
             - ``"states"``: state of the environment used to make the decision.
             - ``"taken_actions"``: actions taken by the policy for the given observations/states.
+            - ``"key"``: pseudo-random number generator (PRNG) key from which the keys used by the network and to sample
+              the actions are derived. If not provided, a new key (``config.jax.generate_key()``) will be used.
+              It must be provided to sample different actions on each call within a JIT-compiled function.
         :param role: Role played by the model.
         :param params: Parameters used to compute the output. If not provided, internal parameters will be used.
 
@@ -139,10 +139,9 @@ class GaussianMixin:
             - ``"log_prob"``: log of the probability density function.
             - ``"mean_actions"``: mean actions (network output after optional clipping).
         """
-        with jax.default_device(self.device):
-            self._g_i += 1
-            subkey = jax.random.fold_in(self._g_key, self._g_i)
-            inputs["key"] = subkey
+        # use independent PRNG keys for the network and for sampling the actions (without modifying the given inputs)
+        network_key, sampling_key = self._get_keys(inputs, 2)
+        inputs = {**inputs, "key": network_key}
 
         # map from observations/states to mean actions and log standard deviations
         mean_actions, outputs = self.apply(self.state_dict.params if params is None else params, inputs, role)
@@ -156,8 +155,8 @@ class GaussianMixin:
             self._g_max_actions,
             self._g_min_mean_actions,
             self._g_max_mean_actions,
-            inputs.get("taken_actions", None),
-            subkey,
+            inputs.get("taken_actions"),
+            sampling_key,
             self._g_reduction,
         )
 
@@ -169,7 +168,7 @@ class GaussianMixin:
 
         return actions, outputs
 
-    def get_entropy(self, stddev: jax.Array, *, role: str = "") -> jax.Array:
+    def get_entropy(self, stddev: Tensor, *, role: str = "") -> Tensor:
         """Compute and return the entropy of the model.
 
         :param stddev: Model standard deviation.

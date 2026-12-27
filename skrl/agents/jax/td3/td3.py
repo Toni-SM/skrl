@@ -495,8 +495,13 @@ class TD3(Agent):
             if not self._update_counter % self.cfg.policy_delay:
 
                 # compute policy (actor) loss
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss = _update_policy(
-                    self.policy.act, self.critic_1.act, self.policy.state_dict, self.critic_1.state_dict, inputs
+                    self.policy.act,
+                    self.critic_1.act,
+                    self.policy.state_dict,
+                    self.critic_1.state_dict,
+                    {**inputs, "key": config.jax.generate_key()},
                 )
 
                 # optimization step (policy)

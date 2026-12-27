@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from skrl import logger
+from skrl import config, logger
 from skrl.agents.jax import Agent
 from skrl.memories.jax import Memory
 from skrl.models.jax import Model
@@ -318,10 +318,11 @@ class CEM(Agent):
         )
 
         # compute policy loss
+        # (provide a new PRNG key since the one generated within a compiled function is constant)
         grad, policy_loss = _update_policy(
             self.policy.act,
             self.policy.state_dict,
-            {"observations": elite_observations, "states": elite_states},
+            {"observations": elite_observations, "states": elite_states, "key": config.jax.generate_key()},
             elite_actions,
             self.action_space.n,
         )

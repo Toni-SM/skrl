@@ -480,6 +480,7 @@ class SAC(Agent):
             )
 
             # compute policy (actor) loss
+            # (provide a new PRNG key since the one generated within a compiled function is constant)
             policy_grad, policy_loss, log_prob = _update_policy(
                 self.policy.act,
                 self.critic_1.act,
@@ -488,7 +489,7 @@ class SAC(Agent):
                 self.critic_1.state_dict,
                 self.critic_2.state_dict,
                 self._entropy_coefficient,
-                inputs,
+                {**inputs, "key": config.jax.generate_key()},
             )
 
             # optimization step (policy)

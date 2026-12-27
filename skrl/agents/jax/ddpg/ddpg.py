@@ -412,8 +412,13 @@ class DDPG(Agent):
             )
 
             # compute policy (actor) loss
+            # (provide a new PRNG key since the one generated within a compiled function is constant)
             grad, policy_loss = _update_policy(
-                self.policy.act, self.critic.act, self.policy.state_dict, self.critic.state_dict, inputs
+                self.policy.act,
+                self.critic.act,
+                self.policy.state_dict,
+                self.critic.state_dict,
+                {**inputs, "key": config.jax.generate_key()},
             )
 
             # optimization step (policy)

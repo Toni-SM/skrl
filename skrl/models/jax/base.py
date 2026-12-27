@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from skrl import config, logger
+from skrl.utils.framework.jax.ops import split_key
 from skrl.utils.framework.jax.types import Device, Tensor
 from skrl.utils.spaces.jax import compute_space_size, flatten_tensorized_space, sample_space
 
@@ -79,6 +80,18 @@ class Model(flax.linen.Module, ABC):
         self.parent = parent
         self.name = name
 
+    def _get_keys(self, inputs: dict[str, Any], num: int) -> tuple[Tensor, ...]:
+        """Get independent PRNG keys derived from the given key (``"key"`` input) or, if not provided, a new key.
+
+        :param inputs: Model inputs.
+        :param num: Number of keys.
+
+        :return: PRNG keys.
+        """
+        key = inputs["key"] if "key" in inputs else config.jax.generate_key()
+        with jax.default_device(self.device):
+            return split_key(key, num)
+
     def init_state_dict(
         self,
         inputs: dict[str, Any] = {},
@@ -95,8 +108,10 @@ class Model(flax.linen.Module, ABC):
             - ``"taken_actions"``: actions taken by the policy for the given observations/states.
 
             If not specified, ``inputs`` will have random samples from the observation, state and action spaces.
+            The ``"key"`` input (PRNG key) will be added if it is not provided.
         :param role: Role played by the model.
-        :param key: Pseudo-random number generator (PRNG) key. If not provided, ``config.jax.key`` will be used.
+        :param key: Pseudo-random number generator (PRNG) key. If not provided, a new key
+            (``config.jax.generate_key()``) will be used.
         """
         if not inputs:
             inputs = {
@@ -111,7 +126,9 @@ class Model(flax.linen.Module, ABC):
                 ),
             }
         if key is None:
-            key = config.jax.key
+            key = config.jax.generate_key()
+        # provide a PRNG key to the models that generate random numbers (without modifying the given inputs)
+        inputs = {"key": key, **inputs}
         # init internal state dict
         with jax.default_device(self.device):
             self.state_dict = StateDict.create(apply_fn=self.apply, params=self.init(key, inputs, role))
@@ -166,7 +183,10 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map(lambda param: method(config.jax.key, param.shape), self.state_dict.params)
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map(
+                lambda param: method(config.jax.generate_key(), param.shape), self.state_dict.params
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def init_weights(self, method_name: str = "normal", *args, **kwargs) -> None:
@@ -191,10 +211,13 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map_with_path(
-            lambda path, param: method(config.jax.key, param.shape) if path[-1].key == "kernel" else param,
-            self.state_dict.params,
-        )
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map_with_path(
+                lambda path, param: (
+                    method(config.jax.generate_key(), param.shape) if path[-1].key == "kernel" else param
+                ),
+                self.state_dict.params,
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def init_biases(self, method_name: str = "constant_", *args, **kwargs) -> None:
@@ -219,10 +242,11 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map_with_path(
-            lambda path, param: method(config.jax.key, param.shape) if path[-1].key == "bias" else param,
-            self.state_dict.params,
-        )
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map_with_path(
+                lambda path, param: method(config.jax.generate_key(), param.shape) if path[-1].key == "bias" else param,
+                self.state_dict.params,
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def get_specification(self) -> dict[str, Any]:

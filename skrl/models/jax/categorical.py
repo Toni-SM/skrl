@@ -9,7 +9,6 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from skrl import config
 from skrl.utils.framework.jax.types import Tensor
 
 
@@ -54,9 +53,6 @@ class CategoricalMixin:
         """
         self._c_unnormalized_log_prob = unnormalized_log_prob
 
-        self._c_i = 0
-        self._c_key = config.jax.key
-
         # https://flax.readthedocs.io/en/latest/api_reference/flax.errors.html#flax.errors.IncorrectPostInitOverrideError
         flax.linen.Module.__post_init__(self)
 
@@ -70,6 +66,9 @@ class CategoricalMixin:
             - ``"observations"``: observation of the environment used to make the decision.
             - ``"states"``: state of the environment used to make the decision.
             - ``"taken_actions"``: actions taken by the policy for the given observations/states.
+            - ``"key"``: pseudo-random number generator (PRNG) key from which the keys used by the network and to sample
+              the actions are derived. If not provided, a new key (``config.jax.generate_key()``) will be used.
+              It must be provided to sample different actions on each call within a JIT-compiled function.
         :param role: Role played by the model.
         :param params: Parameters used to compute the output. If not provided, internal parameters will be used.
 
@@ -79,15 +78,16 @@ class CategoricalMixin:
             - ``"log_prob"``: log of the probability density function.
             - ``"net_output"``: network output.
         """
-        with jax.default_device(self.device):
-            self._c_i += 1
-            subkey = jax.random.fold_in(self._c_key, self._c_i)
-            inputs["key"] = subkey
+        # use independent PRNG keys for the network and for sampling the actions (without modifying the given inputs)
+        network_key, sampling_key = self._get_keys(inputs, 2)
+        inputs = {**inputs, "key": network_key}
 
         # map from observations/states to normalized probabilities or unnormalized log probabilities
         net_output, outputs = self.apply(self.state_dict.params if params is None else params, inputs, role)
 
-        actions, log_prob = _categorical(net_output, self._c_unnormalized_log_prob, inputs.get("taken_actions"), subkey)
+        actions, log_prob = _categorical(
+            net_output, self._c_unnormalized_log_prob, inputs.get("taken_actions"), sampling_key
+        )
 
         outputs["log_prob"] = log_prob
         outputs["net_output"] = net_output

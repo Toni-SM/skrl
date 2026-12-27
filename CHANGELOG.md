@@ -5,6 +5,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 ### Added
 - Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, HATRPO, MADDPG and MATD3 multi-agents in PyTorch
+- Add utility to export PyTorch policies (and their preprocessors) as ONNX files
 
 ### Changed (breaking changes)
 - Add the `final` method to environment wrappers to get the observations and states with which the last transitions

@@ -492,63 +492,66 @@ class TRPO(Agent):
         policy_loss_gradient = torch.autograd.grad(policy_loss, self.policy.parameters())
         flat_policy_loss_gradient = torch.cat([gradient.view(-1) for gradient in policy_loss_gradient])
 
-        # compute the search direction using the conjugate gradient algorithm
-        search_direction = conjugate_gradient(
-            policy=self.policy,
-            observations=sampled_observations,
-            states=sampled_states,
-            b=flat_policy_loss_gradient.data,
-            damping=self.cfg.damping,
-            num_iterations=self.cfg.conjugate_gradient_steps,
-        )
-
-        # compute step size and full step
-        xHx = (
-            search_direction
-            * fisher_vector_product(
+        # A zero gradient has no search direction. Skip only the local policy
+        # step so all workers still synchronize and the critic still trains.
+        if flat_policy_loss_gradient.any():
+            # compute the search direction using the conjugate gradient algorithm
+            search_direction = conjugate_gradient(
                 policy=self.policy,
                 observations=sampled_observations,
                 states=sampled_states,
-                vector=search_direction,
+                b=flat_policy_loss_gradient.data,
                 damping=self.cfg.damping,
-            )
-        ).sum(0, keepdim=True)
-        step_size = torch.sqrt(2 * self.cfg.max_kl_divergence / xHx)[0]
-        full_step = step_size * search_direction
-
-        # backtracking line search
-        restore_policy_flag = True
-        self.backup_policy.update_parameters(self.policy)
-        params = parameters_to_vector(self.policy.parameters())
-
-        expected_improvement = (flat_policy_loss_gradient * full_step).sum(0, keepdim=True)
-
-        for alpha in [self.cfg.step_fraction * 0.5**i for i in range(self.cfg.max_backtrack_steps)]:
-            new_params = params + alpha * full_step
-            vector_to_parameters(new_params, self.policy.parameters())
-
-            kl = kl_divergence(
-                policy_1=self.backup_policy,
-                policy_2=self.policy,
-                observations=sampled_observations,
-                states=sampled_states,
-            )
-            loss = surrogate_loss(
-                policy=self.policy,
-                observations=sampled_observations,
-                states=sampled_states,
-                actions=sampled_actions,
-                log_prob=sampled_log_prob,
-                advantages=sampled_advantages,
+                num_iterations=self.cfg.conjugate_gradient_steps,
             )
 
-            improvement_ratio = (loss - policy_loss) / (alpha * expected_improvement)
-            if kl < self.cfg.max_kl_divergence and improvement_ratio > self.cfg.accept_ratio:
-                restore_policy_flag = False
-                break
+            # compute step size and full step
+            xHx = (
+                search_direction
+                * fisher_vector_product(
+                    policy=self.policy,
+                    observations=sampled_observations,
+                    states=sampled_states,
+                    vector=search_direction,
+                    damping=self.cfg.damping,
+                )
+            ).sum(0, keepdim=True)
+            step_size = torch.sqrt(2 * self.cfg.max_kl_divergence / xHx)[0]
+            full_step = step_size * search_direction
 
-        if restore_policy_flag:
-            self.policy.update_parameters(self.backup_policy)
+            # backtracking line search
+            restore_policy_flag = True
+            self.backup_policy.update_parameters(self.policy)
+            params = parameters_to_vector(self.policy.parameters())
+
+            expected_improvement = (flat_policy_loss_gradient * full_step).sum(0, keepdim=True)
+
+            for alpha in [self.cfg.step_fraction * 0.5**i for i in range(self.cfg.max_backtrack_steps)]:
+                new_params = params + alpha * full_step
+                vector_to_parameters(new_params, self.policy.parameters())
+
+                kl = kl_divergence(
+                    policy_1=self.backup_policy,
+                    policy_2=self.policy,
+                    observations=sampled_observations,
+                    states=sampled_states,
+                )
+                loss = surrogate_loss(
+                    policy=self.policy,
+                    observations=sampled_observations,
+                    states=sampled_states,
+                    actions=sampled_actions,
+                    log_prob=sampled_log_prob,
+                    advantages=sampled_advantages,
+                )
+
+                improvement_ratio = (loss - policy_loss) / (alpha * expected_improvement)
+                if kl < self.cfg.max_kl_divergence and improvement_ratio > self.cfg.accept_ratio:
+                    restore_policy_flag = False
+                    break
+
+            if restore_policy_flag:
+                self.policy.update_parameters(self.backup_policy)
 
         if config.torch.is_distributed:
             self.policy.reduce_parameters()

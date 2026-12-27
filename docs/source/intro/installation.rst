@@ -25,9 +25,9 @@ Dependencies
       - ``>= 3.10``
       - ``>= 3.10``
     * - Packages
-      - `torch <https://pytorch.org>`_ ``>= 1.11``
-      - `jax <https://jax.readthedocs.io>`_ / `jaxlib <https://jax.readthedocs.io>`_ ``>= 0.4.31``
-        |br| `flax <https://flax.readthedocs.io>`_ ``>= 0.9.0``
+      - `torch <https://pytorch.org>`_ ``>= 2.5.0``
+      - `jax <https://jax.readthedocs.io>`_ / `jaxlib <https://jax.readthedocs.io>`_ ``>= 0.6.0``
+        |br| `flax <https://flax.readthedocs.io>`_ ``>= 0.10.7``
         |br| `optax <https://optax.readthedocs.io>`_
       - `warp-lang <https://nvidia.github.io/warp>`_ ``>= 1.15``
         |br| `warp-nn <https://nvidia.github.io/warp-nn>`_ ``>= 0.4.1``
@@ -262,14 +262,6 @@ Bug detection and/or correction, feature requests and everything else are more t
 
 Known issues and troubleshooting
 --------------------------------
-
-#. When using the parallel trainer with PyTorch 1.12.
-
-    See PyTorch issue `#80831 <https://github.com/pytorch/pytorch/issues/80831>`_
-
-    .. code-block:: text
-
-        AttributeError: 'Adam' object has no attribute '_warned_capturable_if_run_uncaptured'
 
 #. When training/evaluating using JAX with the NVIDIA Isaac Lab (and Isaac Gym) environments.
 

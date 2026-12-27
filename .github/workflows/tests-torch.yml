@@ -60,7 +60,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list
@@ -120,7 +120,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list
@@ -170,7 +170,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list

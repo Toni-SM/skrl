@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Add the `final` method to environment wrappers to get the observations and states with which the last transitions
   ended (before the auto-reset of environments, if any). Trainers forward them to the agents' and multi-agents'
   `record_transition` method through the new `final_observations` and `final_states` arguments
+- Drop support for PyTorch versions prior to 2.5.0 (the previous supported version was 1.11)
+  and remove the `verbose` argument from the `KLAdaptiveLR` scheduler, since it is deprecated in PyTorch
+- Drop support for JAX versions prior to 0.6.0 and Flax versions prior to 0.10.7
+  (the previous supported versions were 0.4.31 and 0.9.0, respectively)
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement

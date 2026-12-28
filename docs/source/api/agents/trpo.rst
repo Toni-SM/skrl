@@ -120,13 +120,12 @@ Learning algorithm
 | :math:`\pi_{\theta_{backup}} \leftarrow \pi_\theta`
 | :math:`\theta \leftarrow \text{get_parameters}(\pi_\theta)`
 | :math:`I_{expected} \leftarrow g_{_{flat}} \; \beta`
-| **FOR** :math:`\alpha \leftarrow (0.5` :guilabel:`step_fraction` :math:`)^i \;` with :math:`i = 0, 1, 2, ...` up to :guilabel:`max_backtrack_steps` **DO**
+| **FOR** :math:`\alpha \leftarrow` :guilabel:`step_fraction` :math:`\times 0.5^i \;` with :math:`i = 0, 1, 2, ...` up to :guilabel:`max_backtrack_steps` **DO**
 |     :math:`\theta_{new} \leftarrow \theta + \alpha \; \beta`
 |     :math:`\pi_\theta \leftarrow \text{set_parameters}(\theta_{new})`
-|     :math:`I_{expected} \leftarrow \alpha \; I_{expected}`
 |     :math:`kl \leftarrow f_{KL}(\pi_{\theta_{backup}}, \pi_\theta, s)`
 |     :math:`L \leftarrow f_{Loss}(\pi_\theta, s, a, logp, A)`
-|     **IF** :math:`kl < \delta` **AND** :math:`\dfrac{L - L_{\pi_\theta}}{I_{expected}} >` :guilabel:`accept_ratio` **THEN**
+|     **IF** :math:`kl < \delta` **AND** :math:`\dfrac{L - L_{\pi_\theta}}{\alpha \; I_{expected}} >` :guilabel:`accept_ratio` **THEN**
 |         :math:`flag_{restore} \leftarrow \text{False}`
 |         **BREAK LOOP**
 | **IF** :math:`flag_{restore}` **THEN**

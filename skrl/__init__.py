@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import logging
 import os
@@ -179,6 +179,9 @@ class _Config(object):
             def __init__(self) -> None:
                 """JAX configuration."""
                 self._key: int | np.ndarray | jax.Array = 0
+                self._key_count = 0  # number of keys generated from the current key (see `generate_key`)
+                self._uncommitted_key: jax.Array | None = None  # uncommitted copy of the key (see `generate_key`)
+                self._fold_in: Any = None  # compiled function (see `generate_key`)
                 # distributed config (based on torch.distributed, since JAX doesn't implement it)
                 # JAX doesn't automatically start multiple processes from a single program invocation
                 # https://jax.readthedocs.io/en/latest/multi_process.html#launching-jax-processes
@@ -211,6 +214,24 @@ class _Config(object):
                         logger.info(f"Using device local to process with index/rank {self._rank} ({self._device})")
                     except Exception as e:
                         logger.warning(f"Failed to get the device local to process with index/rank {self._rank}: {e}")
+
+            def _uncommit_key(self, key: jax.Array) -> jax.Array:
+                """Get a copy of the PRNG key, in the default device, that is not committed to any device.
+
+                Committed keys can only be used along with data (e.g.: models' parameters) in the same device.
+
+                :param key: PRNG key (raw or typed).
+
+                :return: PRNG key.
+                """
+                import jax
+
+                # evaluate eagerly to avoid returning a tracer if called under JIT
+                with jax.ensure_compile_time_eval(), jax.default_device(self.device):
+                    if jax.numpy.issubdtype(key.dtype, jax.dtypes.prng_key):
+                        data = jax.numpy.asarray(jax.device_get(jax.random.key_data(key)))
+                        return jax.random.wrap_key_data(data, impl=jax.random.key_impl(key))
+                    return jax.numpy.asarray(jax.device_get(key))
 
             @staticmethod
             def parse_device(device: str | jax.Device | None) -> jax.Device:
@@ -264,35 +285,80 @@ class _Config(object):
             def device(self, device: str | jax.Device) -> None:
                 self._device = device
                 if not isinstance(self._key, (int, np.ndarray)):
-                    import jax
-
-                    self._key = jax.device_put(self._key, self.device)
+                    self._key = self._uncommit_key(self._key)
+                self._uncommitted_key = None
 
             @property
             def key(self) -> jax.Array:
                 """Pseudo-random number generator (PRNG) key.
 
-                Numeric values are seeds; array values preserve the complete key state.
-                NumPy keys are placed on the default device without reseeding.
+                Numeric seeds use the configured random implementation. Arrays retain their full key data.
+
+                .. note::
+
+                    Do not use this key directly to generate random numbers, use :py:meth:`generate_key` instead.
+                    Setting this property restarts the sequence of keys returned by :py:meth:`generate_key`. Therefore,
+                    set it (e.g.: seed) once, before creating the models and noises.
                 """
                 if isinstance(self._key, (int, np.ndarray)):
                     try:
                         import jax
 
-                        if isinstance(self._key, int):
-                            with jax.default_device(self.device):
+                        # evaluate eagerly to avoid storing a tracer if the key is first read under JIT
+                        with jax.ensure_compile_time_eval(), jax.default_device(self.device):
+                            if isinstance(self._key, int):
                                 self._key = jax.random.PRNGKey(self._key)
-                        else:
-                            self._key = jax.device_put(self._key, self.device)
+                            else:
+                                self._key = jax.numpy.asarray(self._key)
                     except ImportError:
                         pass
                 return self._key
 
             @key.setter
             def key(self, value: int | float | np.ndarray | jax.Array) -> None:
+                if isinstance(value, (np.integer, np.floating)):
+                    value = value.item()  # out-of-range Python scalars raise an exception instead of wrapping around
                 if isinstance(value, (int, float)):
                     value = np.asarray(value, dtype=np.uint32).item()
                 self._key = value
+                self._uncommitted_key = None
+                self._key_count = 0
+
+            def generate_key(self) -> jax.Array:
+                """Generate a new pseudo-random number generator (PRNG) key.
+
+                A different key, derived from :py:attr:`key`, is returned on each call.
+                The sequence of keys is the same for a given :py:attr:`key`, and it is restarted when the latter is set.
+
+                .. warning::
+
+                    This method must be called outside JIT-compiled functions. Otherwise, the key will be a constant
+                    for the compiled function, and the same random numbers will be generated on each call.
+                    Pass the key as an argument to the compiled function instead.
+
+                :return: PRNG key.
+
+                Example::
+
+                    >>> # sample different actions on each call of a JIT-compiled function
+                    >>> compiled_function(model.state_dict, {**inputs, "key": config.jax.generate_key()})
+                """
+                import jax
+
+                if self._uncommitted_key is None:
+                    self._uncommitted_key = self._uncommit_key(self.key)
+                if self._fold_in is None:
+                    self._fold_in = jax.jit(jax.random.fold_in)
+                self._key_count += 1
+                with jax.default_device(self.device):
+                    key = self._fold_in(self._uncommitted_key, self._key_count)
+                # the key only depends on constants: it is a tracer only if generated within a compiled function
+                if isinstance(key, jax.core.Tracer):
+                    logger.warning(
+                        "PRNG key generated within a JIT-compiled function: the same random numbers will be generated "
+                        "on each call. Pass a different key (`config.jax.generate_key()`) as an argument instead"
+                    )
+                return key
 
             @property
             def local_rank(self) -> int:

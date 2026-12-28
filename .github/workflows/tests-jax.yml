@@ -46,13 +46,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -94,7 +94,7 @@ jobs:
           tests/trainers/jax
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: jax-minimum-components.html
         path: jax-minimum-components-*.html
@@ -106,13 +106,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -157,13 +157,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -215,7 +215,7 @@ jobs:
           tests/utils/distributed/jax
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: jax-minimum-utils.html
         path: jax-minimum-utils-*.html
@@ -231,13 +231,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -279,7 +279,7 @@ jobs:
           tests/trainers/jax
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: jax-latest-components.html
         path: jax-latest-components-*.html
@@ -291,13 +291,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -328,8 +328,10 @@ jobs:
         pytest tests/envs/wrappers/jax/test_pettingzoo_envs.py
     - name: Run tests (Playground)
       # MuJoCo Playground >= 1.0.0 requires Python >= 3.12 (not tested with the minimum requirements)
+      # Note: MuJoCo Playground pins some dependencies (e.g.: warp-lang, torch) which may be downgraded
+      # MuJoCo (Warp) < 4.1: reaf-sim (<= 1.1.0) accesses 'site_xmat' (removed in MuJoCo Warp 4.1.0)
       run: |
-        python -m pip install --quiet git+https://github.com/google-deepmind/mujoco_playground.git
+        python -m pip install --quiet "playground>=1.0.0" "mujoco<4.1" "mujoco-warp<4.1"
         python -m pip list
         pytest tests/envs/wrappers/jax/test_playground_envs.py
     - name: Run tests (Isaac Lab)
@@ -349,13 +351,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -407,7 +409,7 @@ jobs:
           tests/utils/distributed/jax
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: jax-latest-utils.html
         path: jax-latest-utils-*.html

@@ -509,7 +509,7 @@ class Policy(GaussianMixin, Model):
         perturbation = jax.random.uniform(inputs["key"], mean_actions.shape, minval=-rpo_alpha, maxval=rpo_alpha)
         mean_actions += perturbation
 
-        return mean_actions, log_std, {}
+        return mean_actions, {"log_std": log_std}
 
 
 # [jax-end-rpo-with-rpo]
@@ -548,7 +548,7 @@ class Policy(GaussianMixin, Model):
         perturbation = jax.random.uniform(inputs["key"], mean_actions.shape, minval=-rpo_alpha, maxval=rpo_alpha)
         mean_actions += perturbation
 
-        return mean_actions, log_std, {}
+        return mean_actions, {"log_std": log_std}
 
 
 # [jax-end-rpo-without-rpo]

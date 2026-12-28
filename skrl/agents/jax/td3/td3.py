@@ -326,11 +326,13 @@ class TD3(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -345,6 +347,10 @@ class TD3(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -358,6 +364,8 @@ class TD3(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -487,8 +495,13 @@ class TD3(Agent):
             if not self._update_counter % self.cfg.policy_delay:
 
                 # compute policy (actor) loss
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss = _update_policy(
-                    self.policy.act, self.critic_1.act, self.policy.state_dict, self.critic_1.state_dict, inputs
+                    self.policy.act,
+                    self.critic_1.act,
+                    self.policy.state_dict,
+                    self.critic_1.state_dict,
+                    {**inputs, "key": config.jax.generate_key()},
                 )
 
                 # optimization step (policy)

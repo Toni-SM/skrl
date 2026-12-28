@@ -13,9 +13,8 @@ from skrl.utils.framework.jax.types import Device, Tensor
 
 # https://jax.readthedocs.io/en/latest/faq.html#strategy-1-jit-compiled-helper-function
 @partial(jax.jit, static_argnames=("shape"))
-def _sample(mean, std, key, iterator, shape):
-    subkey = jax.random.fold_in(key, iterator)
-    return jax.random.normal(subkey, shape) * std + mean
+def _sample(mean, std, key, shape):
+    return jax.random.normal(key, shape) * std + mean
 
 
 class GaussianNoise(Noise):
@@ -34,8 +33,6 @@ class GaussianNoise(Noise):
 
         self.mean = mean
         self.std = std
-        self._i = 0
-        self._key = config.jax.key
 
     def sample(self, size: list[int]) -> Tensor:
         """Sample a Gaussian noise.
@@ -57,5 +54,5 @@ class GaussianNoise(Noise):
                    [ 0.6218886 ,  1.1961104 ],
                    [ 0.23410667, -0.11247082]], dtype=float32)
         """
-        self._i += 1
-        return _sample(self.mean, self.std, self._key, self._i, size)
+        with jax.default_device(self.device):
+            return _sample(self.mean, self.std, config.jax.generate_key(), size)

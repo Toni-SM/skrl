@@ -131,6 +131,7 @@ class StepTrainer(Trainer):
             with ScopedTimer() as timer:
                 next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                 next_states = self.env.state()
+                final_observations, final_states = self.env.final()
                 elapsed_time_ms = timer.elapsed_time_ms
                 for agent in self.agents:
                     agent.track_data("Stats / Env stepping time (ms)", elapsed_time_ms)
@@ -148,6 +149,8 @@ class StepTrainer(Trainer):
                     rewards=rewards[scope[0] : scope[1]],
                     next_observations=next_observations[scope[0] : scope[1]],
                     next_states=next_states[scope[0] : scope[1]] if next_states is not None else None,
+                    final_observations=final_observations[scope[0] : scope[1]],
+                    final_states=final_states[scope[0] : scope[1]] if final_states is not None else None,
                     terminated=terminated[scope[0] : scope[1]],
                     truncated=truncated[scope[0] : scope[1]],
                     infos=infos,
@@ -249,6 +252,7 @@ class StepTrainer(Trainer):
             with ScopedTimer() as timer:
                 next_observations, rewards, terminated, truncated, infos = self.env.step(actions)
                 next_states = self.env.state()
+                final_observations, final_states = self.env.final()
                 elapsed_time_ms = timer.elapsed_time_ms
                 for agent in self.agents:
                     agent.track_data("Stats / Env stepping time (ms)", elapsed_time_ms)
@@ -266,6 +270,8 @@ class StepTrainer(Trainer):
                     rewards=rewards[scope[0] : scope[1]],
                     next_observations=next_observations[scope[0] : scope[1]],
                     next_states=next_states[scope[0] : scope[1]] if next_states is not None else None,
+                    final_observations=final_observations[scope[0] : scope[1]],
+                    final_states=final_states[scope[0] : scope[1]] if final_states is not None else None,
                     terminated=terminated[scope[0] : scope[1]],
                     truncated=truncated[scope[0] : scope[1]],
                     infos=infos,

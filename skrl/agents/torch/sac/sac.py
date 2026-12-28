@@ -6,7 +6,6 @@ from typing import Any
 
 import itertools
 import gymnasium
-from packaging import version
 
 import numpy as np
 import torch
@@ -86,10 +85,7 @@ class SAC(Agent):
 
         # set up automatic mixed precision
         self._device_type = torch.device(self.device).type
-        if version.parse(torch.__version__) >= version.parse("2.4"):
-            self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
-        else:
-            self.scaler = torch.cuda.amp.GradScaler(enabled=self.cfg.mixed_precision)
+        self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
 
         # entropy
         self._entropy_coefficient = self.cfg.initial_entropy_value

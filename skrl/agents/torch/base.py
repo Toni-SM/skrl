@@ -9,7 +9,6 @@ import datetime
 import os
 from abc import ABC, abstractmethod
 import gymnasium
-from packaging import version
 
 import numpy as np
 import torch
@@ -440,10 +439,7 @@ class Agent(ABC):
 
         :param path: Path to load the agent from.
         """
-        if version.parse(torch.__version__) >= version.parse("1.13"):
-            modules = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
-        else:
-            modules = torch.load(path, map_location=self.device)
+        modules = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
         if type(modules) is dict:
             for name, data in modules.items():
                 module = self.checkpoint_modules.get(name)

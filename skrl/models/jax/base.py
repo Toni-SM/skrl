@@ -30,6 +30,14 @@ def _unvectorize_leaves(leaves: list[Tensor], vector: Tensor) -> list[Tensor]:
     return leaves
 
 
+@jax.jit
+def _soft_update(params: Any, model_params: Any, polyak: float) -> Any:
+    # HACK: Does it make sense to use https://optax.readthedocs.io/en/latest/api/apply_updates.html#optax.incremental_update
+    return jax.tree_util.tree_map(
+        lambda leaf, model_leaf: polyak * model_leaf + (1 - polyak) * leaf, params, model_params
+    )
+
+
 class StateDict(flax.struct.PyTreeNode):
     apply_fn: Callable = flax.struct.field(pytree_node=False)
     params: flax.core.FrozenDict[str, Any] = flax.struct.field(pytree_node=True)
@@ -385,12 +393,7 @@ class Model(flax.linen.Module, ABC):
             self.state_dict = self.state_dict.replace(params=model.state_dict.params)
         # soft update
         else:
-            # HACK: Does it make sense to use https://optax.readthedocs.io/en/latest/api/apply_updates.html#optax.incremental_update
-            params = jax.tree_util.tree_map(
-                lambda params, model_params: polyak * model_params + (1 - polyak) * params,
-                self.state_dict.params,
-                model.state_dict.params,
-            )
+            params = _soft_update(self.state_dict.params, model.state_dict.params, polyak)
             self.state_dict = self.state_dict.replace(params=params)
 
     def broadcast_parameters(self, *, rank: int = 0) -> None:

@@ -114,7 +114,7 @@ class Memory(ABC):
     def get_tensor_names(self) -> list[str]:
         """Get the name of the internal tensors, sorted alphabetically.
 
-        :return: Tensor names without the internal prefix (``_tensor_``).
+        :return: Tensor names.
         """
         return sorted(self.tensors.keys())
 
@@ -150,7 +150,6 @@ class Memory(ABC):
         """Create a new internal tensor in memory.
 
         The tensor will have a 3-dimensional with shape ``(memory_size, num_envs, data_size)``.
-        The internal representation will use ``_tensor_<name>`` as the name of the class property.
 
         :param name: Tensor name (the name must follow the python PEP 8 style).
         :param size: Number of elements in the last dimension (effective data size).
@@ -179,11 +178,9 @@ class Memory(ABC):
             if dtype is not None and tensor.dtype != dtype:
                 raise ValueError(f"Tensor dtype ({dtype}) doesn't match the existing one ({tensor.dtype}): '{name}'")
             return False
-        # create tensor (_tensor_<name>) and add it to the internal storage
+        # create tensor and add it to the internal storage
         shape = (self.memory_size, self.num_envs, *(size if isinstance(size, (tuple, list)) else [size]))
-        setattr(self, f"_tensor_{name}", jnp.zeros(shape, device=self.device, dtype=dtype))
-        # update internal variables
-        self.tensors[name] = getattr(self, f"_tensor_{name}")
+        self.tensors[name] = jnp.zeros(shape, device=self.device, dtype=dtype)
         self.tensors_view[name] = self.tensors[name].reshape((-1, *shape[2:]))
         # fill the new (float) tensor with NaN. This is useful for early misuse detection.
         tensor = self.tensors[name]

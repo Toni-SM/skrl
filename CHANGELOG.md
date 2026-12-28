@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
 
+### Removed
+- Remove the internal `_tensor_<name>` properties from memories. Use the `get_tensor_by_name` method instead
+
 ## [2.1.2] - 2026-11-14
 ### Changed
 - Annotate tensors/arrays and devices with per-framework `Tensor` and `Device` type aliases

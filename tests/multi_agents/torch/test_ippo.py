@@ -33,7 +33,10 @@ from ...utilities import MultiAgentEnv, check_config_keys, get_test_mixed_precis
     mini_batches=st.integers(min_value=1, max_value=5),
     discount_factor=st.floats(min_value=0, max_value=1),
     gae_lambda=st.floats(min_value=0, max_value=1),
-    learning_rate=st.floats(min_value=1.0e-10, max_value=1),
+    learning_rate=st.one_of(
+        st.floats(min_value=1.0e-10, max_value=1),
+        st.tuples(st.floats(min_value=1.0e-10, max_value=1), st.floats(min_value=1.0e-10, max_value=1)),
+    ),
     learning_rate_scheduler=st.one_of(st.none(), st.just(KLAdaptiveLR), st.just(torch.optim.lr_scheduler.ConstantLR)),
     learning_rate_scheduler_kwargs_value=st.floats(min_value=0.1, max_value=1),
     observation_preprocessor=st.one_of(st.none(), st.just(RunningStandardScaler)),
@@ -257,6 +260,17 @@ def test_agent(
         action_spaces=env.action_spaces,
         device=env.device,
     )
+
+    # check learning rates
+    if separate and isinstance(learning_rate, tuple):
+        for uid in env.possible_agents:
+            learning_rates = {
+                p: group.get("initial_lr", group["lr"])
+                for group in agent.optimizers[uid].param_groups
+                for p in group["params"]
+            }
+            assert all(learning_rates[p] == learning_rate[0] for p in models[uid]["policy"].parameters())
+            assert all(learning_rates[p] == learning_rate[1] for p in models[uid]["value"].parameters())
 
     # trainer
     cfg_trainer = {

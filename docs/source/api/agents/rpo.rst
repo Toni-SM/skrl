@@ -30,7 +30,7 @@ Algorithm
 
                     .. literalinclude:: ../../snippets/agents_basic_usage.py
                         :language: python
-                        :emphasize-lines: 9-11
+                        :emphasize-lines: 10-13
                         :start-after: [torch-start-rpo-with-rpo]
                         :end-before: [torch-end-rpo-with-rpo]
 
@@ -38,7 +38,7 @@ Algorithm
 
                     .. literalinclude:: ../../snippets/agents_basic_usage.py
                         :language: python
-                        :emphasize-lines: 10-12
+                        :emphasize-lines: 11-14
                         :start-after: [jax-start-rpo-with-rpo]
                         :end-before: [jax-end-rpo-with-rpo]
 
@@ -50,7 +50,7 @@ Algorithm
 
                     .. literalinclude:: ../../snippets/agents_basic_usage.py
                         :language: python
-                        :emphasize-lines: 9-11
+                        :emphasize-lines: 10-13
                         :start-after: [torch-start-rpo-without-rpo]
                         :end-before: [torch-end-rpo-without-rpo]
 
@@ -58,7 +58,7 @@ Algorithm
 
                     .. literalinclude:: ../../snippets/agents_basic_usage.py
                         :language: python
-                        :emphasize-lines: 10-12
+                        :emphasize-lines: 11-13
                         :start-after: [jax-start-rpo-without-rpo]
                         :end-before: [jax-end-rpo-without-rpo]
 

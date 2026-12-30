@@ -19,9 +19,9 @@ from skrl.models.torch import (
     MultivariateGaussianMixin,
 )
 from skrl.resources.preprocessors.torch import RunningStandardScaler
-from skrl.utils.exporter.torch import export_policy_as_onnx
-from skrl.utils.exporter.torch.exporter import _PolicyExporter
 from skrl.utils.model_instantiators.torch import gaussian_model, shared_model
+from skrl.utils.onnx.torch import export_policy_as_onnx
+from skrl.utils.onnx.torch.exporter import _PolicyExporter
 from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space, unflatten_tensorized_space
 
 from ....utilities import is_device_available

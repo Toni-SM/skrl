@@ -217,10 +217,10 @@ jobs:
         pytest \
           --self-contained-html \
           --html=torch-minimum-utils-exporter-pytest.html \
-          --cov=skrl/utils/exporter/torch \
+          --cov=skrl/utils/onnx/torch \
           --cov-report term:skip-covered \
           --cov-report html:torch-minimum-utils-exporter-coverage.html \
-          tests/utils/exporter/torch
+          tests/utils/onnx/torch
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6
@@ -260,10 +260,10 @@ jobs:
         pytest \
           --self-contained-html \
           --html=torch-minimum-exporter-pytest.html \
-          --cov=skrl/utils/exporter/torch \
+          --cov=skrl/utils/onnx/torch \
           --cov-report term:skip-covered \
           --cov-report html:torch-minimum-exporter-coverage.html \
-          tests/utils/exporter/torch
+          tests/utils/onnx/torch
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6
@@ -477,10 +477,10 @@ jobs:
         pytest \
           --self-contained-html \
           --html=torch-latest-utils-exporter-pytest.html \
-          --cov=skrl/utils/exporter/torch \
+          --cov=skrl/utils/onnx/torch \
           --cov-report term:skip-covered \
           --cov-report html:torch-latest-utils-exporter-coverage.html \
-          tests/utils/exporter/torch
+          tests/utils/onnx/torch
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6

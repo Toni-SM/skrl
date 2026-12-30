@@ -71,7 +71,7 @@ def export_policy_as_onnx(
     Example::
 
         # export a policy given a sample of its (e.g. composite) observation space
-        >>> from skrl.utils.exporter.torch import export_policy_as_onnx
+        >>> from skrl.utils.onnx.torch import export_policy_as_onnx
         >>> from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space
         >>>
         >>> space = policy.observation_space

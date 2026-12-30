@@ -1,11 +1,16 @@
 :tocdepth: 4
 
-Policy exporter
-===============
+ONNX
+====
 
-Utility for exporting trained policies, together with their preprocessors, to ONNX files for deployment.
+Utilities for working with `ONNX <https://onnx.ai/>`_ (Open Neural Network Exchange) files.
 
 |br| |hr|
+
+ONNX exporter
+-------------
+
+Utility for exporting trained policies, together with their preprocessors, to ONNX files for deployment.
 
 The exported file maps a batch of flattened observations to actions. If the policy defines a state space,
 the states are a second (required) input, even if the policy does not use them.
@@ -34,7 +39,7 @@ and set to zero when an episode starts.
 |
 
 Requirements
-------------
+^^^^^^^^^^^^
 
 This utility requires PyTorch 2.8 or later, and the following packages.
 The `ONNX Runtime <https://onnxruntime.ai/>`_ package is only required to run the exported file:
@@ -46,20 +51,20 @@ The `ONNX Runtime <https://onnxruntime.ai/>`_ package is only required to run th
 |
 
 Usage
------
+^^^^^
 
 .. tabs::
 
     .. group-tab:: |_4| |pytorch| |_4|
 
-        .. literalinclude:: ../../snippets/utils_exporter.py
+        .. literalinclude:: ../../snippets/utils_onnx.py
             :language: python
             :start-after: [start-export_policy_as_onnx-torch]
             :end-before: [end-export_policy_as_onnx-torch]
 
         Recurrent policies:
 
-        .. literalinclude:: ../../snippets/utils_exporter.py
+        .. literalinclude:: ../../snippets/utils_onnx.py
             :language: python
             :start-after: [start-export_policy_as_onnx-rnn-torch]
             :end-before: [end-export_policy_as_onnx-rnn-torch]
@@ -67,6 +72,6 @@ Usage
 |
 
 API (PyTorch)
--------------
+^^^^^^^^^^^^^
 
-.. autofunction:: skrl.utils.exporter.torch.export_policy_as_onnx
+.. autofunction:: skrl.utils.onnx.torch.export_policy_as_onnx

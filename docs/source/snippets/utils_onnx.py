@@ -1,5 +1,5 @@
 # [start-export_policy_as_onnx-torch]
-from skrl.utils.exporter.torch import export_policy_as_onnx
+from skrl.utils.onnx.torch import export_policy_as_onnx
 
 
 # assuming there is an agent instantiated (and trained, or loaded from a checkpoint)

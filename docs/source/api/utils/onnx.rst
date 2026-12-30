@@ -13,8 +13,8 @@ ONNX exporter
 Utility for exporting trained models (e.g. policies, values, critics), together with their preprocessors,
 to ONNX files for deployment.
 
-The exported file maps a batch of flattened observations to actions (``actions``) for policies, or to values
-(``values``) for any other role. If the model defines a state space, the states are a second (required) input,
+The exported file maps a batch of flattened observations to the model output (``output``): e.g. actions for policies,
+values for critics. If the model defines a state space, the states are a second (required) input,
 even if the model does not use them. The taken actions (``taken_actions``) are also an input if they are specified
 among the example inputs, as the critics of DDPG, TD3 and SAC require.
 
@@ -29,9 +29,9 @@ and set to zero when an episode starts.
     for Gaussian and multivariate Gaussian policies, and the network output for deterministic policies
     (clipped according to the model's configuration).
 
-    Categorical and multi-categorical policies can only be exported with the ``stochastic_evaluation`` argument enabled.
-    Deterministic models with discrete action spaces (e.g. the Q-networks of DQN and DDQN) can only be exported
-    with a role other than the policy one (e.g. ``role="q_network"``). Their outputs are the values of each action.
+    Categorical and multi-categorical policies have no mean actions. Therefore, the exported actions are always sampled,
+    regardless of the ``stochastic_evaluation`` argument.
+    For Q-networks (e.g. DQN and DDQN), the output is the value of each action, rather than the action to be applied.
 
 .. note::
 

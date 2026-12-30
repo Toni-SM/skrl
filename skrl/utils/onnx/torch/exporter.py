@@ -11,12 +11,9 @@ import numpy as np
 import torch
 
 from skrl import config, logger
-from skrl.models.torch import CategoricalMixin, DeterministicMixin, Model, MultiCategoricalMixin
+from skrl.models.torch import Model
 from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.spaces.torch import flatten_tensorized_space, sample_space, tensorize_space
-
-
-_POLICY_ROLES = ("policy", "target_policy")
 
 
 def export_model_to_onnx(
@@ -34,8 +31,9 @@ def export_model_to_onnx(
     """Export a model (e.g. policy, value, critic), together with its preprocessors, to an ONNX file.
 
     The exported model maps a batch of (flattened) ``observations``, and ``states`` if the model defines a state space,
-    to ``actions`` for policies, or to ``values`` for any other role. For recurrent models, the RNN states are both
-    inputs (``rnn_0_in``, ``rnn_1_in``, ...) and outputs (``rnn_0_out``, ``rnn_1_out``, ...) of the exported model.
+    to the model output (``output``): e.g. actions for policies, values for critics, or the value of each action
+    for Q-networks. For recurrent models, the RNN states are both inputs (``rnn_0_in``, ``rnn_1_in``, ...)
+    and outputs (``rnn_0_out``, ``rnn_1_out``, ...).
     The given model and preprocessors are not modified.
 
     .. note::
@@ -46,7 +44,7 @@ def export_model_to_onnx(
     :param path: Path to the ONNX file (e.g. ``"exported/model.onnx"``).
         Its parent directories will be created if they do not exist.
     :param role: Role played by the model (e.g. ``"policy"``, ``"value"``, ``"critic"``, ``"q_network"``).
-        It is used to call the model, and to name the output of the exported model.
+        It is only used to call the model.
     :param inputs: Example of the model inputs used to trace the model. The most common keys are:
 
         - ``"observations"``: flattened (and non-preprocessed) observations of the environment,
@@ -68,15 +66,20 @@ def export_model_to_onnx(
     :param observation_preprocessor: Observation preprocessor. If not specified, the observations are not preprocessed.
     :param state_preprocessor: State preprocessor. If not specified, the states are not preprocessed.
     :param stochastic_evaluation: Whether to export the (sampled) actions rather than the mean actions
-        for stochastic models (e.g. policies).
+        for stochastic models (e.g. policies). It has no effect on models without mean actions:
+        the actions are always sampled for categorical models.
     :param device: Device on which the model is exported.
     :param kwargs: Additional keyword arguments for :py:func:`torch.onnx.export`
         (e.g. ``opset_version``, 18 by default, or ``external_data``, ``False`` by default,
         to save the model weights in the ONNX file rather than in a separate one).
+        The ``input_names`` and ``output_names`` arguments replace all the default names, in order:
+        observations, states, RNN states and any other input, and model output and RNN states, respectively.
         The ``dynamo`` argument cannot be specified, since it is always enabled.
 
     :raises RuntimeError: If the installed PyTorch version is not supported.
-    :raises ValueError: If the model is not supported, or if the example inputs are not valid or cannot be created.
+    :raises ValueError: If the model has no output for the given role or does not return the expected RNN states,
+        if the example inputs are not valid or cannot be created,
+        or if the names of the inputs and outputs are not valid (e.g. they are not unique).
 
     Example::
 
@@ -119,7 +122,7 @@ def export_model_to_onnx(
     example_inputs = exporter.get_example_inputs(tensors)
 
     batch_size = torch.export.Dim("batch_size")
-    input_names, output_names, dynamic_shapes = [], ["actions" if role in _POLICY_ROLES else "values"], {}
+    input_names, output_names, dynamic_shapes = [], ["output"], {}
     input_axes, output_axes = [], [0]  # batch dimensions
     for name, value in example_inputs.items():
         if name == "rnn":
@@ -132,10 +135,24 @@ def export_model_to_onnx(
             input_names.append(name)
             dynamic_shapes[name] = {0: batch_size}
             input_axes.append(0)
-    names = input_names + output_names
+    options = {
+        "input_names": input_names,
+        "output_names": output_names,
+        "dynamic_shapes": {"inputs": dynamic_shapes},
+        "opset_version": 18,
+        "external_data": False,
+        **kwargs,
+    }
+    for key, default_names in (("input_names", input_names), ("output_names", output_names)):
+        if not isinstance(options[key], (list, tuple)) or len(options[key]) != len(default_names):
+            raise ValueError(f"Invalid {key} ({options[key]}): a list of names to replace {default_names} is expected")
+    names = [*options["input_names"], *options["output_names"]]
     duplicated_names = sorted({name for name in names if names.count(name) > 1})
     if duplicated_names:
-        raise ValueError(f"Invalid example inputs: reserved names are used ({', '.join(duplicated_names)})")
+        raise ValueError(
+            f"The names of the inputs and outputs are not unique ({', '.join(duplicated_names)}). "
+            "Use the input_names or output_names arguments to specify other names"
+        )
 
     # run a copy of the model (since it may have an internal state) to get, if any, the original error
     # rather than the PyTorch exporter's one
@@ -145,14 +162,6 @@ def export_model_to_onnx(
     # save file
     path = pathlib.Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    options = {
-        "input_names": input_names,
-        "output_names": output_names,
-        "dynamic_shapes": {"inputs": dynamic_shapes},
-        "opset_version": 18,
-        "external_data": False,
-        **kwargs,
-    }
     program = torch.onnx.export(
         exporter,
         # specify the inputs by keyword, since PyTorch unpacks a dictionary given as the last positional argument
@@ -161,6 +170,19 @@ def export_model_to_onnx(
         dynamo=True,
         **options,
     )
+
+    # PyTorch does not raise an error if the names are also used by the internal values of the graph
+    if program is not None:
+        internal_names = [value.name for node in program.model.graph for value in node.outputs]
+        duplicated_names = sorted(
+            {name for name in options["input_names"] if name in internal_names}
+            | {name for name in options["output_names"] if internal_names.count(name) > 1}
+        )
+        if duplicated_names:
+            raise ValueError(
+                f"The exported file is not valid: names used internally by the graph ({', '.join(duplicated_names)}). "
+                "Use the input_names or output_names arguments to specify other names"
+            )
 
     # PyTorch does not raise an error if the model forces a batch size
     if program is not None and "dynamic_shapes" not in kwargs:
@@ -198,29 +220,8 @@ class _ModelExporter(torch.nn.Module):
         :param stochastic_evaluation: Whether to return the (sampled) actions rather than the mean actions
             for stochastic models.
         :param device: Device on which the model is exported.
-
-        :raises ValueError: If the model is not supported.
         """
         super().__init__()
-
-        model = _unwrap_module(model)
-        is_categorical = isinstance(model, (CategoricalMixin, MultiCategoricalMixin))
-        is_deterministic = isinstance(model, DeterministicMixin)
-        if role in _POLICY_ROLES:
-            if is_deterministic and not is_categorical and isinstance(model.action_space, gymnasium.spaces.Discrete):
-                raise ValueError(
-                    f"Unsupported model ({type(model).__name__}): the output of deterministic models "
-                    "with discrete action spaces are not actions. Specify another role to export their values "
-                    '(e.g. "q_network")'
-                )
-        elif is_deterministic:
-            # the non-policy role of a shared model is deterministic, even if its policy is categorical
-            is_categorical = False
-        if is_categorical and not stochastic_evaluation:
-            raise ValueError(
-                f"Unsupported model ({type(model).__name__}): categorical models have no mean actions. "
-                "Enable stochastic evaluation to export the sampled actions"
-            )
 
         self.device = config.torch.parse_device(device)
         self._role = role
@@ -358,7 +359,8 @@ class _ModelExporter(torch.nn.Module):
 
         :return: Model output, followed by the RNN states (if any).
 
-        :raises ValueError: If the model does not return as many RNN states as it receives.
+        :raises ValueError: If the role is not supported by the model,
+            or if the model does not return as many RNN states as it receives.
         """
         rnn = inputs.get("rnn", [])
         inputs = {
@@ -381,16 +383,6 @@ class _ModelExporter(torch.nn.Module):
         return (output, *rnn_outputs)
 
 
-def _unwrap_module(module: torch.nn.Module) -> torch.nn.Module:
-    """Get the original module of a compiled module (:py:func:`torch.compile`).
-
-    :param module: Module to unwrap.
-
-    :return: Original module, or the given one if it is not compiled.
-    """
-    return getattr(module, "_orig_mod", module)
-
-
 def _copy_module(
     module: torch.nn.Module | None, *, device: torch.device, shared: Sequence[Any] = ()
 ) -> torch.nn.Module:
@@ -408,7 +400,7 @@ def _copy_module(
     if module is None:
         return torch.nn.Identity()
 
-    module = _unwrap_module(module)
+    module = getattr(module, "_orig_mod", module)  # original module of a compiled one (torch.compile)
     memo = {id(item): item for item in shared}
 
     def copy_tensors(value: Any) -> None:

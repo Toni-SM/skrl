@@ -83,8 +83,7 @@ def export_and_load(policy, path, **kwargs):
     export_model_to_onnx(policy, path=path / "policy.onnx", **kwargs)
     session = onnxruntime.InferenceSession(str(path / "policy.onnx"), providers=["CPUExecutionProvider"])
     names = [item.name for item in session.get_inputs()]
-    output_name = "actions" if kwargs.get("role", "policy") in ["policy", "target_policy"] else "values"
-    assert [item.name for item in session.get_outputs()] == [output_name]
+    assert [item.name for item in session.get_outputs()] == ["output"]
 
     def run(*inputs):
         assert names == ["observations", "states"][: len(inputs)]
@@ -230,16 +229,16 @@ def test_stochastic_evaluation(tmp_path):
         (MultiCategoricalMixin, gymnasium.spaces.MultiDiscrete([2, 3])),
     ],
 )
-def test_categorical_policy(tmp_path, mixin, action_space):
+@pytest.mark.parametrize("stochastic_evaluation", [True, False])
+def test_categorical_policy(tmp_path, mixin, action_space, stochastic_evaluation):
     policy = create_policy(mixin, action_space=action_space)
     observations = torch.randn((50, 4))
     policy.act({"observations": observations})
 
-    with pytest.raises(ValueError, match="Unsupported model"):
-        export_and_load(policy, tmp_path)
-
-    module = export_and_load(policy, tmp_path, stochastic_evaluation=True)
+    # the actions are always sampled, since there are no mean actions
+    module = export_and_load(policy, tmp_path, stochastic_evaluation=stochastic_evaluation)
     actions = module(observations)
+    assert any(not torch.equal(module(observations), actions) for _ in range(10))
     limits = [action_space.n] if mixin is CategoricalMixin else action_space.nvec.tolist()
     assert actions.shape == (50, len(limits))
     assert np.all(actions.numpy() >= 0) and np.all(actions.numpy() < np.array(limits))
@@ -340,10 +339,10 @@ def test_shared_model(tmp_path):
         ({"observations": torch.zeros((2, 5))}, r"Invalid example input \(observations\): .*\(batch size, 4\)"),
         ({"rnn": [None]}, r"Invalid example input \(rnn\)"),
         ({"rnn": [torch.zeros((2, 8))]}, r"Invalid example input \(rnn\)"),
-        ({"actions": torch.zeros((2, 2))}, r"reserved names are used \(actions\)"),
+        ({"output": torch.zeros((2, 2))}, r"names of the inputs and outputs are not unique \(output\)"),
         (
             {"rnn": [torch.zeros((1, 2, 8))], "rnn_0_in": torch.zeros((2, 2))},
-            r"reserved names are used \(rnn_0_in\)",
+            r"names of the inputs and outputs are not unique \(rnn_0_in\)",
         ),
         ({"rnn": torch.zeros((1, 2, 8))}, r"Invalid example input \(rnn\)"),
         ({"custom": np.zeros(())}, r"Invalid example input \(custom\)"),
@@ -623,7 +622,7 @@ def test_recurrent_policy(monkeypatch, tmp_path, device, rnn, num_states, specif
     session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
     names = [f"rnn_{i}_in" for i in range(num_rnn)]
     assert [item.name for item in session.get_inputs()] == ["observations"] + ["states"] * bool(num_states) + names
-    assert [item.name for item in session.get_outputs()] == ["actions"] + [f"rnn_{i}_out" for i in range(num_rnn)]
+    assert [item.name for item in session.get_outputs()] == ["output"] + [f"rnn_{i}_out" for i in range(num_rnn)]
 
     for batch_size in [1, 5]:
         expected_rnn = [torch.zeros((2, batch_size, 8), device=device)] * num_rnn
@@ -688,7 +687,7 @@ def test_numpy_inputs(tmp_path):
     expected_actions = policy.act(inputs)[1]["mean_actions"].detach()
     rnn = inputs.pop("rnn")
     feed = {name: value.numpy() for name, value in {**inputs, "rnn_0_in": rnn[0], "rnn_1_in": rnn[1]}.items()}
-    actions = session.run(["actions"], feed)[0]
+    actions = session.run(["output"], feed)[0]
     torch.testing.assert_close(torch.tensor(actions), expected_actions, rtol=1e-4, atol=1e-5)
 
 
@@ -734,23 +733,13 @@ def test_rpo_policy(tmp_path, default_alpha, inputs):
 
 
 @requires_exporter
-def test_q_network(tmp_path):
-    policy = create_policy(DeterministicMixin, action_space=gymnasium.spaces.Discrete(3))
-    for stochastic_evaluation in [True, False]:
-        with pytest.raises(ValueError, match="Specify another role"):
-            export_model_to_onnx(
-                policy, path=tmp_path / "exported" / "policy.onnx", stochastic_evaluation=stochastic_evaluation
-            )
-    assert not (tmp_path / "exported").exists()
-
-
-@requires_exporter
-def test_q_network_values(tmp_path):
+@pytest.mark.parametrize("role", ["policy", "q_network"])
+def test_q_network(tmp_path, role):
     q_network = create_policy(DeterministicMixin, action_space=gymnasium.spaces.Discrete(3))
     observations = torch.randn((5, 4))
-    expected_values = q_network.act({"observations": observations}, role="q_network")[0].detach()
+    expected_values = q_network.act({"observations": observations}, role=role)[0].detach()
 
-    module = export_and_load(q_network, tmp_path, role="q_network")
+    module = export_and_load(q_network, tmp_path, role=role)
     assert expected_values.shape == (5, 3)
     torch.testing.assert_close(module(observations), expected_values, rtol=1e-4, atol=1e-5)
 
@@ -786,7 +775,7 @@ def test_critic(tmp_path, num_states):
         inputs["states"] = torch.randn((5, num_states))
     inputs["taken_actions"] = torch.randn((5, 2))
     assert [item.name for item in session.get_inputs()] == list(inputs)
-    assert [item.name for item in session.get_outputs()] == ["values"]
+    assert [item.name for item in session.get_outputs()] == ["output"]
 
     values = session.run(None, {name: value.numpy() for name, value in inputs.items()})[0]
     inputs["observations"] = preprocessor(inputs["observations"])
@@ -823,10 +812,6 @@ def test_target_policy(tmp_path):
     expected_actions = policy.act({"observations": observations}, role="target_policy")[0].detach()
     module = export_and_load(policy, tmp_path, role="target_policy")
     torch.testing.assert_close(module(observations), expected_actions, rtol=1e-4, atol=1e-5)
-
-    policy = create_policy(DeterministicMixin, action_space=gymnasium.spaces.Discrete(3))
-    with pytest.raises(ValueError, match="Specify another role"):
-        export_and_load(policy, tmp_path, role="target_policy")
 
 
 @requires_exporter
@@ -892,9 +877,7 @@ def test_shared_model_roles(tmp_path, mixin, single_forward_pass):
         assert model._shared_output is not None
 
     if is_categorical:
-        with pytest.raises(ValueError, match="categorical models have no mean actions"):
-            export_and_load(model, tmp_path)
-        assert export_and_load(model, tmp_path, stochastic_evaluation=True)(observations).shape == (5, 1)
+        assert export_and_load(model, tmp_path)(observations).shape == (5, 1)
 
 
 @requires_exporter
@@ -950,6 +933,92 @@ def test_onnx_names(tmp_path):
     session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
     assert session.run(["y"], {"x": np.zeros((7, 4), dtype=np.float32)})[0].shape == (7, 2)
 
+    with pytest.raises(ValueError, match=r"not unique \(x\)"):
+        export_model_to_onnx(policy, path=tmp_path / "policy.onnx", input_names=["x"], output_names=["x"])
+
+
+@requires_exporter
+@pytest.mark.parametrize("names", [None, [], ["x"], ["x"] * 5, "abcd"])
+@pytest.mark.parametrize("key", ["input_names", "output_names"])
+def test_invalid_onnx_names(tmp_path, key, names):
+    policy = RecurrentPolicy(rnn="LSTM", num_states=3)
+    with pytest.raises(ValueError, match=f"Invalid {key}"):
+        export_model_to_onnx(policy, path=tmp_path / "exported" / "policy.onnx", **{key: names})
+    assert not (tmp_path / "exported").exists()
+
+
+@requires_exporter
+def test_recurrent_onnx_names(tmp_path):
+    onnxruntime = pytest.importorskip("onnxruntime")
+    policy = RecurrentPolicy(rnn="LSTM", num_states=3)
+    names = {"input_names": ["obs", "state", "h_in", "c_in"], "output_names": ("actions", "h_out", "c_out")}
+    export_model_to_onnx(policy, path=tmp_path / "policy.onnx", **names)
+    session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
+    assert [(item.name, item.shape[-1]) for item in session.get_inputs()] == [
+        ("obs", 4),
+        ("state", 3),
+        ("h_in", 8),
+        ("c_in", 8),
+    ]
+    assert [item.name for item in session.get_outputs()] == ["actions", "h_out", "c_out"]
+
+
+@requires_exporter
+@pytest.mark.parametrize("key", ["inputs", "input_names", "output_names"])
+def test_internal_name_conflict(tmp_path, key):
+    onnxruntime = pytest.importorskip("onnxruntime")
+
+    class LinearPolicy(DeterministicMixin, Policy):
+        def __init__(self):
+            Policy.__init__(self)
+            DeterministicMixin.__init__(self)
+            self.net = torch.nn.Linear(4, 2)
+
+        def compute(self, inputs, role=""):
+            return torch.tanh(self.net(inputs["observations"])) + inputs.get("linear", 0.0), {}
+
+    # PyTorch names the internal values after the operations. Depending on its version, it may avoid the conflict
+    kwargs = {key: {"linear": torch.zeros((2, 2))} if key == "inputs" else ["linear"]}
+    try:
+        export_model_to_onnx(LinearPolicy(), path=tmp_path / "policy.onnx", **kwargs)
+    except ValueError as e:
+        assert "names used internally by the graph (linear)" in str(e)
+        with pytest.raises(Exception, match="linear"):
+            onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
+    else:
+        onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
+
+
+@requires_exporter
+def test_output_name_conflict(tmp_path):
+    onnxruntime = pytest.importorskip("onnxruntime")
+
+    class OutputPolicy(DeterministicMixin, Policy):
+        def __init__(self):
+            Policy.__init__(self)
+            DeterministicMixin.__init__(self)
+            self.net = torch.nn.Identity()
+            self.output = torch.nn.Linear(4, 2)
+
+        def compute(self, inputs, role=""):
+            return self.output(inputs["observations"]) + inputs.get("output", 0.0), {}
+
+    # a layer with the same name as the output does not conflict with it
+    policy = OutputPolicy()
+    observations, value = torch.randn((5, 4)), torch.randn((5, 2))
+    expected_actions = policy.output(observations).detach()
+    module = export_and_load(policy, tmp_path)
+    torch.testing.assert_close(module(observations), expected_actions, rtol=1e-4, atol=1e-5)
+
+    # an input with the same name as the output requires another name for the latter
+    inputs = {"output": torch.zeros((2, 2))}
+    with pytest.raises(ValueError, match=r"not unique \(output\)"):
+        export_model_to_onnx(policy, path=tmp_path / "policy.onnx", inputs=inputs)
+    export_model_to_onnx(policy, path=tmp_path / "policy.onnx", inputs=inputs, output_names=["actions"])
+    session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
+    actions = session.run(["actions"], {"observations": observations.numpy(), "output": value.numpy()})[0]
+    torch.testing.assert_close(torch.tensor(actions), expected_actions + value, rtol=1e-4, atol=1e-5)
+
 
 @pytest.mark.parametrize("torch_version", ["1.11.0", "2.7.1+cu126"])
 def test_unsupported_version(monkeypatch, tmp_path, torch_version):
@@ -970,11 +1039,6 @@ def test_pre_release_version(monkeypatch, tmp_path):
 
 @requires_exporter
 def test_compiled_policy(tmp_path):
-    policy = create_policy(CategoricalMixin, action_space=gymnasium.spaces.Discrete(3))
-    policy.act({"observations": torch.zeros((1, 4))})
-    with pytest.raises(ValueError, match="Unsupported model"):
-        export_model_to_onnx(torch.compile(policy), path=tmp_path / "policy.onnx")
-
     policy = create_policy(GaussianMixin)
     observations = torch.randn((5, 4))
     expected_actions = policy.act({"observations": observations})[1]["mean_actions"].detach()

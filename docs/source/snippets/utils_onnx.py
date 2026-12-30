@@ -14,7 +14,7 @@ export_model_to_onnx(
 import onnxruntime
 
 session = onnxruntime.InferenceSession("exported/policy.onnx")
-actions = session.run(["actions"], {"observations": observations})[0]  # NumPy arrays: (batch_size, size)
+actions = session.run(["output"], {"observations": observations})[0]  # NumPy arrays: (batch_size, size)
 # [end-export_model_to_onnx-torch]
 
 # [start-export_model_to_onnx-critic-torch]

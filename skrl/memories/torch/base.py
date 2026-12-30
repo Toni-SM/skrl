@@ -13,7 +13,7 @@ import gymnasium
 import numpy as np
 import torch
 
-from skrl import config
+from skrl import config, logger
 from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.spaces.torch import compute_space_size
 
@@ -93,7 +93,7 @@ class Memory(ABC):
     def get_tensor_names(self) -> list[str]:
         """Get the name of the internal tensors, sorted alphabetically.
 
-        :return: Tensor names without the internal prefix (``_tensor_``).
+        :return: Tensor names.
         """
         return sorted(self.tensors.keys())
 
@@ -130,7 +130,6 @@ class Memory(ABC):
         """Create a new internal tensor in memory.
 
         The tensor will have a 3-dimensional with shape ``(memory_size, num_envs, data_size)``.
-        The internal representation will use ``_tensor_<name>`` as the name of the class property.
 
         :param name: Tensor name (the name must follow the python PEP 8 style).
         :param size: Number of elements in the last dimension (effective data size).
@@ -159,11 +158,9 @@ class Memory(ABC):
             if dtype is not None and tensor.dtype != dtype:
                 raise ValueError(f"Tensor dtype ({dtype}) doesn't match the existing one ({tensor.dtype}): '{name}'")
             return False
-        # create tensor (_tensor_<name>) and add it to the internal storage
+        # create tensor and add it to the internal storage
         shape = (self.memory_size, self.num_envs, *(size if isinstance(size, (tuple, list)) else [size]))
-        setattr(self, f"_tensor_{name}", torch.zeros(shape, device=self.device, dtype=dtype))
-        # update internal variables
-        self.tensors[name] = getattr(self, f"_tensor_{name}")
+        self.tensors[name] = torch.zeros(shape, device=self.device, dtype=dtype)
         self.tensors_view[name] = self.tensors[name].view((-1, *shape[2:]))
         # fill the new (float) tensor with NaN. This is useful for early misuse detection.
         tensor = self.tensors[name]
@@ -364,6 +361,10 @@ class Memory(ABC):
             f"{datetime.datetime.now().strftime('%y-%m-%d_%H-%M-%S-%f')}_memory_{hex(id(self))}.{format}",
         )
 
+        # the memory indexes are not saved
+        if format in ["pt", "npz"] and not self.filled:
+            logger.warning("Saving a partially filled memory: it will be considered to be full when loading it")
+
         # torch
         if format == "pt":
             torch.save({name: self.tensors[name] for name in self.get_tensor_names()}, memory_path)
@@ -390,26 +391,55 @@ class Memory(ABC):
     def load(self, path: str) -> None:
         """Load the memory from a file.
 
-        Supported formats: PyTorch (``"pt"``), NumPy (``"npz"``) or comma separated values (``"csv"``).
+        Supported formats: PyTorch (``"pt"``) and NumPy (``"npz"``).
 
-        :param path: Path to the file where the memory will be loaded.
+        .. note::
 
-        :raises ValueError: Unsupported format.
+            The tensors must be created (see :py:meth:`create_tensor`), with the same names, shapes and data types
+            as those in the file, before loading the memory.
+
+        .. warning::
+
+            The files do not include the memory indexes. Therefore, the memory is considered to be full (filled)
+            after loading it, even if it was partially filled when it was saved.
+
+        :param path: Path to the file from which the memory will be loaded.
+
+        :raises NotImplementedError: Loading from comma separated values (``"csv"``) is not supported yet.
+        :raises ValueError: Unsupported format, or the tensors in the file do not match the existing ones.
         """
-        # TODO: support writing into existing tensors rather than creating new ones
         # torch
         if path.endswith(".pt"):
-            data = torch.load(path)
-            for name in self.get_tensor_names():
-                setattr(self, f"_tensor_{name}", data[name])
+            data = torch.load(path, map_location="cpu", weights_only=True)
         # numpy
         elif path.endswith(".npz"):
-            data = np.load(path)
-            for name in data:
-                setattr(self, f"_tensor_{name}", torch.tensor(data[name]))
+            with np.load(path) as file:
+                data = {name: torch.tensor(file[name]) for name in file}
         # comma-separated values
         elif path.endswith(".csv"):
             raise NotImplementedError("Loading from csv is not supported yet")
         # unsupported format
         else:
             raise ValueError(f"File at path '{path}' has an unsupported format")
+
+        # check that the tensors in the file match the existing ones
+        if sorted(data) != self.get_tensor_names():
+            raise ValueError(f"Tensor names ({sorted(data)}) don't match the existing ones ({self.get_tensor_names()})")
+        for name, tensor in data.items():
+            if tensor.shape != self.tensors[name].shape:
+                raise ValueError(
+                    f"Tensor shape ({tuple(tensor.shape)}) doesn't match the existing one "
+                    f"({tuple(self.tensors[name].shape)}): '{name}'"
+                )
+            if tensor.dtype != self.tensors[name].dtype:
+                raise ValueError(
+                    f"Tensor dtype ({tensor.dtype}) doesn't match the existing one ({self.tensors[name].dtype}): '{name}'"
+                )
+        # write data into the existing tensors
+        for name, tensor in data.items():
+            self.set_tensor_by_name(name, tensor)
+
+        # update indexes and flags
+        self.filled = True
+        self.env_index = 0
+        self.memory_index = 0

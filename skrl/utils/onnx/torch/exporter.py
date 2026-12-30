@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Sequence
 
 import copy
 import pathlib
@@ -132,7 +132,7 @@ def export_model_to_onnx(
     # run a copy of the model (since it may have an internal state) to get, if any, the original error
     # rather than the PyTorch exporter's one
     with torch.random.fork_rng(devices=[exporter.device] if exporter.device.type == "cuda" else []), torch.no_grad():
-        _copy_module(exporter, device=exporter.device)(example_inputs)
+        _copy_module(exporter, device=exporter.device, shared=[constants])(example_inputs)
 
     # save file
     path = pathlib.Path(path)
@@ -221,7 +221,7 @@ class _ModelExporter(torch.nn.Module):
 
         self._model = _copy_module(model, device=self.device)
         # discard the output cached by shared models. Otherwise, it would be exported as a constant.
-        # Set it even if it does not exist, since shared models do not define it until they act as policy
+        # Set it even if it does not exist, since shared models may not define it until they act as policy
         self._model._shared_output = None
         self._observation_preprocessor = _copy_module(observation_preprocessor, device=self.device)
         self._state_preprocessor = _copy_module(state_preprocessor, device=self.device)
@@ -383,7 +383,9 @@ def _unwrap_module(module: torch.nn.Module) -> torch.nn.Module:
     return getattr(module, "_orig_mod", module)
 
 
-def _copy_module(module: torch.nn.Module | None, *, device: torch.device) -> torch.nn.Module:
+def _copy_module(
+    module: torch.nn.Module | None, *, device: torch.device, shared: Sequence[Any] = ()
+) -> torch.nn.Module:
     """Copy a module to the given device.
 
     Models have tensors that are neither parameters nor buffers (e.g. action limits, last computed distribution).
@@ -391,6 +393,7 @@ def _copy_module(module: torch.nn.Module | None, *, device: torch.device) -> tor
 
     :param module: Module to copy. If not specified, an identity module is returned.
     :param device: Device to which the module will be copied.
+    :param shared: Objects to be shared with (rather than copied to) the copied module.
 
     :return: Copied module.
     """
@@ -398,7 +401,7 @@ def _copy_module(module: torch.nn.Module | None, *, device: torch.device) -> tor
         return torch.nn.Identity()
 
     module = _unwrap_module(module)
-    memo = {}
+    memo = {id(item): item for item in shared}
 
     def copy_tensors(value: Any) -> None:
         if isinstance(value, torch.nn.Parameter):

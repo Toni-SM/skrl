@@ -4,6 +4,7 @@ import pytest
 
 import copy
 import pathlib
+import threading
 import gymnasium
 from packaging import version
 
@@ -517,6 +518,49 @@ def test_custom_inputs(tmp_path):
     observations, command = torch.randn((5, 4)), torch.randn(5)
     actions = session.run(None, {"observations": observations.numpy(), "command": command.numpy()})[0]
     torch.testing.assert_close(torch.tensor(actions), 3 * command.unsqueeze(-1) + observations[:, :2])
+
+
+@requires_exporter
+def test_constant_objects(tmp_path):
+    class ConstantPolicy(DeterministicMixin, Policy):
+        def __init__(self):
+            Policy.__init__(self)
+            DeterministicMixin.__init__(self)
+            self.net = torch.nn.Linear(4, 2)
+
+        def compute(self, inputs, role=""):
+            assert inputs["lock"] is lock
+            return inputs["extra"]["scale"] * self.net(inputs["observations"]), {}
+
+    # constants are used as they are, even if they cannot be copied
+    lock = threading.Lock()
+    policy = ConstantPolicy()
+    observations = torch.randn((5, 4))
+    module = export_and_load(policy, tmp_path, inputs={"lock": lock, "extra": {"scale": torch.tensor(3.0)}})
+    torch.testing.assert_close(module(observations), 3 * policy.net(observations).detach(), rtol=1e-4, atol=1e-5)
+
+
+@requires_exporter
+def test_constant_on_other_device(tmp_path):
+    if not is_device_available("cuda:0", backend="torch"):
+        pytest.skip("Device cuda:0 not available")
+
+    class ConstantPolicy(DeterministicMixin, Policy):
+        def __init__(self):
+            Policy.__init__(self)
+            DeterministicMixin.__init__(self)
+
+        def compute(self, inputs, role=""):
+            return inputs["extra"][0] * inputs["observations"][:, :2], {}
+
+    policy = ConstantPolicy()
+    policy.net = torch.nn.Identity()
+    # the original error is raised (rather than the PyTorch exporter's one)
+    with pytest.raises(RuntimeError, match="same device"):
+        export_model_to_onnx(
+            policy, path=tmp_path / "exported" / "policy.onnx", inputs={"extra": [torch.ones((1, 2), device="cuda:0")]}
+        )
+    assert not (tmp_path / "exported").exists()
 
 
 class RecurrentPolicy(GaussianMixin, Model):

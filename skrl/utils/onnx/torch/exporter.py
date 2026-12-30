@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import copy
-import os
+import pathlib
 import gymnasium
 from packaging import version
 
@@ -16,11 +16,14 @@ from skrl.utils.framework.torch.types import Device, Tensor
 from skrl.utils.spaces.torch import flatten_tensorized_space, sample_space, tensorize_space
 
 
-def export_policy_to_onnx(
-    policy: Model,
+_POLICY_ROLES = ("policy", "target_policy")
+
+
+def export_model_to_onnx(
+    model: Model,
     *,
-    path: str,
-    filename: str = "policy.onnx",
+    path: str | pathlib.Path,
+    role: str = "policy",
     inputs: dict[str, Any] | None = None,
     observation_preprocessor: torch.nn.Module | None = None,
     state_preprocessor: torch.nn.Module | None = None,
@@ -28,55 +31,60 @@ def export_policy_to_onnx(
     device: Device = "cpu",
     **kwargs: Any,
 ) -> None:
-    """Export a policy, together with its preprocessors, to an ONNX file.
+    """Export a model (e.g. policy, value, critic), together with its preprocessors, to an ONNX file.
 
-    The exported model maps a batch of (flattened) ``observations``, and ``states`` if the policy defines a state space,
-    to ``actions``. For recurrent policies, the RNN states are both inputs (``rnn_0_in``, ``rnn_1_in``, ...)
-    and outputs (``rnn_0_out``, ``rnn_1_out``, ...) of the exported model.
-    The given policy and preprocessors are not modified.
+    The exported model maps a batch of (flattened) ``observations``, and ``states`` if the model defines a state space,
+    to ``actions`` for policies, or to ``values`` for any other role. For recurrent models, the RNN states are both
+    inputs (``rnn_0_in``, ``rnn_1_in``, ...) and outputs (``rnn_0_out``, ``rnn_1_out``, ...) of the exported model.
+    The given model and preprocessors are not modified.
 
     .. note::
 
         This function requires PyTorch 2.8 or later, since previous versions may use TorchScript to export the model.
 
-    :param policy: Policy to be exported.
-    :param path: Directory where the file will be saved. It will be created if it does not exist.
-    :param filename: Name of the file.
-    :param inputs: Example of the policy inputs used to trace the policy. The most common keys are:
+    :param model: Model to be exported.
+    :param path: Path to the ONNX file (e.g. ``"exported/model.onnx"``).
+        Its parent directories will be created if they do not exist.
+    :param role: Role played by the model (e.g. ``"policy"``, ``"value"``, ``"critic"``, ``"q_network"``).
+        It is used to call the model, and to name the output of the exported model.
+    :param inputs: Example of the model inputs used to trace the model. The most common keys are:
 
         - ``"observations"``: flattened (and non-preprocessed) observations of the environment,
           with shape ``(batch size, size of the space)``.
-          If not specified, they are created according to the policy's observation space.
+          If not specified, they are created according to the model's observation space.
         - ``"states"``: flattened (and non-preprocessed) states of the environment,
           with shape ``(batch size, size of the space)``.
-          If not specified, they are created according to the policy's state space (if any).
+          If not specified, they are created according to the model's state space (if any).
+        - ``"taken_actions"``: flattened actions, with shape ``(batch size, size of the space)``.
+          They must be specified if the model depends on them (e.g. the critics of DDPG, TD3 and SAC).
+          For policies, they are an unused input of the exported model.
         - ``"rnn"``: list of RNN states, with shape ``(number of layers, batch size, number of features)``.
-          If not specified, they are created according to the policy's specification (if any).
+          If not specified, they are created according to the model's specification (if any).
 
         For any other key, tensors (whose first dimension must be the batch size) are inputs of the exported model,
         while the remaining values, including containers of tensors, are constants (used as they are).
-        NumPy arrays are not supported. The ``"taken_actions"`` key is ignored.
+        NumPy arrays are not supported.
     :param observation_preprocessor: Observation preprocessor. If not specified, the observations are not preprocessed.
     :param state_preprocessor: State preprocessor. If not specified, the states are not preprocessed.
     :param stochastic_evaluation: Whether to export the (sampled) actions rather than the mean actions
-        for stochastic policies.
-    :param device: Device on which the policy is exported.
+        for stochastic models (e.g. policies).
+    :param device: Device on which the model is exported.
     :param kwargs: Additional keyword arguments for :py:func:`torch.onnx.export`
         (e.g. ``opset_version``, 18 by default).
         The ``dynamo`` argument cannot be specified, since it is always enabled.
 
     :raises RuntimeError: If the installed PyTorch version is not supported.
-    :raises ValueError: If the policy is not supported, or if the example inputs are not valid or cannot be created.
+    :raises ValueError: If the model is not supported, or if the example inputs are not valid or cannot be created.
 
     Example::
 
-        # export a policy given a sample of its (e.g. composite) observation space
-        >>> from skrl.utils.onnx.torch import export_policy_to_onnx
+        # export a model given a sample of its (e.g. composite) observation space
+        >>> from skrl.utils.onnx.torch import export_model_to_onnx
         >>> from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space
         >>>
-        >>> space = policy.observation_space
+        >>> space = model.observation_space
         >>> observations = flatten_tensorized_space(tensorize_space(space, space.sample(), device="cpu"))
-        >>> export_policy_to_onnx(policy, path="exported", inputs={"observations": observations})
+        >>> export_model_to_onnx(model, path="exported/model.onnx", inputs={"observations": observations})
     """
     # compare the release segment only, to support pre-release versions (e.g. 2.8.0a0)
     if version.parse(torch.__version__).release < (2, 8):
@@ -85,14 +93,15 @@ def export_policy_to_onnx(
     # split the inputs into the ones of the exported model (tensors) and constants
     tensors, constants = {}, {}
     for name, value in (inputs or {}).items():
-        if name == "taken_actions":
-            continue
         if isinstance(value, np.ndarray):
             raise ValueError(f"Invalid example input ({name}): NumPy arrays are not supported, use tensors instead")
-        is_constant = name not in ("observations", "states", "rnn") and not isinstance(value, torch.Tensor)
+        is_constant = name not in ("observations", "states", "taken_actions", "rnn") and not isinstance(
+            value, torch.Tensor
+        )
         (constants if is_constant else tensors)[name] = value
-    exporter = _PolicyExporter(
-        policy=policy,
+    exporter = _ModelExporter(
+        model=model,
+        role=role,
         observation_preprocessor=observation_preprocessor,
         state_preprocessor=state_preprocessor,
         constants=constants,
@@ -102,7 +111,7 @@ def export_policy_to_onnx(
     example_inputs = exporter.get_example_inputs(tensors)
 
     batch_size = torch.export.Dim("batch_size")
-    input_names, output_names, dynamic_shapes = [], ["actions"], {}
+    input_names, output_names, dynamic_shapes = [], ["actions" if role in _POLICY_ROLES else "values"], {}
     input_axes, output_axes = [], [0]  # batch dimensions
     for name, value in example_inputs.items():
         if name == "rnn":
@@ -120,8 +129,14 @@ def export_policy_to_onnx(
     if duplicated_names:
         raise ValueError(f"Invalid example inputs: reserved names are used ({', '.join(duplicated_names)})")
 
+    # run a copy of the model (since it may have an internal state) to get, if any, the original error
+    # rather than the PyTorch exporter's one
+    with torch.random.fork_rng(devices=[exporter.device] if exporter.device.type == "cuda" else []), torch.no_grad():
+        _copy_module(exporter, device=exporter.device)(example_inputs)
+
     # save file
-    os.makedirs(path, exist_ok=True)
+    path = pathlib.Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     options = {
         "input_names": input_names,
         "output_names": output_names,
@@ -134,76 +149,91 @@ def export_policy_to_onnx(
         exporter,
         # specify the inputs by keyword, since PyTorch unpacks a dictionary given as the last positional argument
         kwargs={"inputs": example_inputs},
-        f=os.path.join(path, filename),
+        f=path,
         dynamo=True,
         **options,
     )
 
-    # PyTorch does not raise an error if the policy forces a batch size
+    # PyTorch does not raise an error if the model forces a batch size
     if program is not None and "dynamic_shapes" not in kwargs:
         graph = program.model.graph
         items = [*zip(graph.inputs, input_axes), *zip(graph.outputs, output_axes)]
-        if any(item.shape is not None and isinstance(item.shape[axis], int) for item, axis in items):
+        if any(
+            item.shape is not None and len(item.shape) > axis and isinstance(item.shape[axis], int)
+            for item, axis in items
+        ):
             logger.warning(
-                f"The exported policy ({type(policy).__name__}) does not support an arbitrary batch size. "
-                "Check that the policy does not have operations that depend on a fixed batch size"
+                f"The exported model ({type(model).__name__}) does not support an arbitrary batch size. "
+                "Check that the model does not have operations that depend on a fixed batch size"
             )
 
 
-class _PolicyExporter(torch.nn.Module):
+class _ModelExporter(torch.nn.Module):
     def __init__(
         self,
         *,
-        policy: Model,
+        model: Model,
+        role: str,
         observation_preprocessor: torch.nn.Module | None,
         state_preprocessor: torch.nn.Module | None,
         constants: dict[str, Any],
         stochastic_evaluation: bool,
         device: Device,
     ) -> None:
-        """Self-contained copy of a policy and its preprocessors for inference.
+        """Self-contained copy of a model and its preprocessors for inference.
 
-        :param policy: Policy to be exported.
+        :param model: Model to be exported.
+        :param role: Role played by the model.
         :param observation_preprocessor: Observation preprocessor.
         :param state_preprocessor: State preprocessor.
-        :param constants: Policy inputs with a constant value.
+        :param constants: Model inputs with a constant value.
         :param stochastic_evaluation: Whether to return the (sampled) actions rather than the mean actions
-            for stochastic policies.
-        :param device: Device on which the policy is exported.
+            for stochastic models.
+        :param device: Device on which the model is exported.
 
-        :raises ValueError: If the policy is not supported.
+        :raises ValueError: If the model is not supported.
         """
         super().__init__()
 
-        policy = _unwrap_module(policy)
-        if isinstance(policy, (CategoricalMixin, MultiCategoricalMixin)):
-            if not stochastic_evaluation:
+        model = _unwrap_module(model)
+        is_categorical = isinstance(model, (CategoricalMixin, MultiCategoricalMixin))
+        is_deterministic = isinstance(model, DeterministicMixin)
+        if role in _POLICY_ROLES:
+            if is_deterministic and not is_categorical and isinstance(model.action_space, gymnasium.spaces.Discrete):
                 raise ValueError(
-                    f"Unsupported policy ({type(policy).__name__}): categorical policies have no mean actions. "
-                    "Enable stochastic evaluation to export the sampled actions"
+                    f"Unsupported model ({type(model).__name__}): the output of deterministic models "
+                    "with discrete action spaces are not actions. Specify another role to export their values "
+                    '(e.g. "q_network")'
                 )
-        elif isinstance(policy, DeterministicMixin) and isinstance(policy.action_space, gymnasium.spaces.Discrete):
+        elif is_deterministic:
+            # the non-policy role of a shared model is deterministic, even if its policy is categorical
+            is_categorical = False
+        if is_categorical and not stochastic_evaluation:
             raise ValueError(
-                f"Unsupported policy ({type(policy).__name__}): the output of deterministic models "
-                "with discrete action spaces (e.g. Q-networks) are not actions"
+                f"Unsupported model ({type(model).__name__}): categorical models have no mean actions. "
+                "Enable stochastic evaluation to export the sampled actions"
             )
 
-        self._device = config.torch.parse_device(device)
+        self.device = config.torch.parse_device(device)
+        self._role = role
         self._constants = constants
         self._stochastic_evaluation = stochastic_evaluation
 
-        self._policy = _copy_module(policy, device=self._device)
-        self._observation_preprocessor = _copy_module(observation_preprocessor, device=self._device)
-        self._state_preprocessor = _copy_module(state_preprocessor, device=self._device)
+        self._model = _copy_module(model, device=self.device)
+        # discard the output cached by shared models. Otherwise, it would be exported as a constant.
+        # Set it even if it does not exist, since shared models do not define it until they act as policy
+        self._model._shared_output = None
+        self._observation_preprocessor = _copy_module(observation_preprocessor, device=self.device)
+        self._state_preprocessor = _copy_module(state_preprocessor, device=self.device)
 
         self.eval()
         self.requires_grad_(False)
 
     def get_example_inputs(self, inputs: dict[str, Any]) -> dict[str, Any]:
-        """Get the inputs used to trace the policy.
+        """Get the inputs used to trace the model.
 
         :param inputs: Example inputs. The missing observations, states and RNN states are created
-            according to the policy's spaces and specification.
+            according to the model's spaces and specification.
 
         :return: Example inputs. The observations, states and RNN states (if any) are, in that order, the first ones.
 
@@ -212,7 +242,7 @@ class _PolicyExporter(torch.nn.Module):
 
         def prepare(value: Tensor, *, dim: int) -> Tensor:
             # ensure a batch size greater than 1, since PyTorch may treat dimensions of size 1 as constants
-            value = value.to(self._device)
+            value = value.to(self.device)
             return torch.cat([value, value], dim=dim) if batch_size == 1 else value
 
         inputs = {k: v for k, v in inputs.items() if v is not None}
@@ -228,13 +258,13 @@ class _PolicyExporter(torch.nn.Module):
         # create missing inputs
         observations, states = inputs.pop("observations", None), inputs.pop("states", None)
         if observations is None:
-            if not self._policy.num_observations:
+            if not self._model.num_observations:
                 raise ValueError(
-                    f"Unsupported observation space ({self._policy.observation_space}): specify example observations"
+                    f"Unsupported observation space ({self._model.observation_space}): specify example observations"
                 )
-            observations = self._sample(self._policy.observation_space, batch_size=batch_size)
-        if states is None and self._policy.num_states:
-            states = self._sample(self._policy.state_space, batch_size=batch_size)
+            observations = self._sample(self._model.observation_space, batch_size=batch_size)
+        if states is None and self._model.num_states:
+            states = self._sample(self._model.state_space, batch_size=batch_size)
         if rnn is None:
             rnn = [torch.zeros((size[0], batch_size, *size[2:])) for size in self._get_rnn_sizes()]
 
@@ -255,14 +285,14 @@ class _PolicyExporter(torch.nn.Module):
         :return: Flattened samples, with the same shape and data type as the ones returned by the environment wrappers.
         """
         samples = sample_space(space, batch_size=batch_size, backend="numpy")
-        return flatten_tensorized_space(tensorize_space(space, samples, device=self._device))
+        return flatten_tensorized_space(tensorize_space(space, samples, device=self.device))
 
     def _get_rnn_sizes(self) -> list[tuple[int, ...]]:
-        """Get the size of the RNN states from the policy's specification.
+        """Get the size of the RNN states from the model's specification.
 
-        :return: Size of the RNN states, or an empty list if the policy is not recurrent.
+        :return: Size of the RNN states, or an empty list if the model is not recurrent.
         """
-        return self._policy.get_specification().get("rnn", {}).get("sizes", [])
+        return self._model.get_specification().get("rnn", {}).get("sizes", [])
 
     def _check_example_inputs(self, inputs: dict[str, Any]) -> None:
         """Check the type and shape of the example inputs.
@@ -277,13 +307,17 @@ class _PolicyExporter(torch.nn.Module):
 
         # observations and states
         for name, space in (
-            ("observations", self._policy.observation_space),
-            ("states", self._policy.state_space),
+            ("observations", self._model.observation_space),
+            ("states", self._model.state_space),
         ):
             if name not in inputs:
                 continue
             shape = tuple(inputs[name].shape)
-            size = None if space is None else self._sample(space, batch_size=1).shape[1]
+            # the size is unknown if the space is not specified, or if it cannot be sampled (e.g. MultiBinary)
+            try:
+                size = None if space is None else self._sample(space, batch_size=1).shape[1]
+            except ValueError:
+                size = None
             if len(shape) != 2 or (size and shape[1] != size):
                 raise ValueError(
                     f"Invalid example input ({name}): a flattened tensor with shape "
@@ -306,27 +340,17 @@ class _PolicyExporter(torch.nn.Module):
             if sizes and shapes != sizes:
                 raise ValueError(
                     "Invalid example input (rnn): the (number of layers, number of features) of the RNN states "
-                    f"must be {sizes}, according to the policy's specification. Got {shapes}"
+                    f"must be {sizes}, according to the model's specification. Got {shapes}"
                 )
 
-        # PyTorch may export the policy, without errors, to a file that cannot be loaded if the data types are mixed
-        dtypes = {parameter.dtype for parameter in self._policy.parameters() if parameter.is_floating_point()}
-        for name, value in inputs.items():
-            for item in value if name == "rnn" else [value]:
-                if dtypes and item.is_floating_point() and item.dtype not in dtypes:
-                    logger.warning(
-                        f"The data type of the example input ({name}: {item.dtype}) differs from the policy's one "
-                        f"({', '.join(sorted(map(str, dtypes)))}). The exported file may not be valid"
-                    )
-
     def forward(self, inputs: dict[str, Any]) -> tuple[Tensor, ...]:
-        """Compute the actions for the given inputs.
+        """Compute the model output (e.g. actions, values) for the given inputs.
 
-        :param inputs: Policy inputs (with non-preprocessed observations/states).
+        :param inputs: Model inputs (with non-preprocessed observations/states).
 
-        :return: Actions, followed by the RNN states (if any).
+        :return: Model output, followed by the RNN states (if any).
 
-        :raises ValueError: If the policy does not return as many RNN states as it receives.
+        :raises ValueError: If the model does not return as many RNN states as it receives.
         """
         rnn = inputs.get("rnn", [])
         inputs = {
@@ -335,15 +359,18 @@ class _PolicyExporter(torch.nn.Module):
             "observations": self._observation_preprocessor(inputs["observations"]),
             "states": self._state_preprocessor(inputs.get("states")),
         }
-        actions, outputs = self._policy.act(inputs, role="policy")
+        result = self._model.act(inputs, role=self._role)
+        if result is None:
+            raise ValueError(f"Unsupported role ({self._role}): the model ({type(self._model).__name__}) has no output")
+        output, outputs = result
         if not self._stochastic_evaluation:
-            actions = outputs.get("mean_actions", actions)
+            output = outputs.get("mean_actions", output)
         if not rnn:
-            return (actions,)
+            return (output,)
         rnn_outputs = outputs.get("rnn", [])
         if len(rnn_outputs) != len(rnn):
-            raise ValueError(f"The policy returned {len(rnn_outputs)} RNN states, but {len(rnn)} are expected")
-        return (actions, *rnn_outputs)
+            raise ValueError(f"The model returned {len(rnn_outputs)} RNN states, but {len(rnn)} are expected")
+        return (output, *rnn_outputs)
 
 
 def _unwrap_module(module: torch.nn.Module) -> torch.nn.Module:

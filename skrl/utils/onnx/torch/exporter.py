@@ -105,10 +105,8 @@ def export_model_to_onnx(
                 value = [torch.tensor(item.copy()) if isinstance(item, np.ndarray) else item for item in value]
         except (TypeError, ValueError) as e:
             raise ValueError(f"Invalid example input ({name}): {e}") from e
-        is_constant = name not in ("observations", "states", "taken_actions", "rnn") and not isinstance(
-            value, torch.Tensor
-        )
-        (constants if is_constant else tensors)[name] = value
+        is_tensor = isinstance(value, torch.Tensor) or name in ("observations", "states", "taken_actions", "rnn")
+        (tensors if is_tensor else constants)[name] = value
 
     exporter = _ModelExporter(
         model=model,
@@ -171,22 +169,24 @@ def export_model_to_onnx(
         **options,
     )
 
+    if program is None:
+        return
+    graph = program.model.graph
+
     # PyTorch does not raise an error if the names are also used by the internal values of the graph
-    if program is not None:
-        internal_names = [value.name for node in program.model.graph for value in node.outputs]
-        duplicated_names = sorted(
-            {name for name in options["input_names"] if name in internal_names}
-            | {name for name in options["output_names"] if internal_names.count(name) > 1}
+    internal_names = [value.name for node in graph for value in node.outputs]
+    duplicated_names = sorted(
+        {name for name in options["input_names"] if name in internal_names}
+        | {name for name in options["output_names"] if internal_names.count(name) > 1}
+    )
+    if duplicated_names:
+        raise ValueError(
+            f"The exported file is not valid: names used internally by the graph ({', '.join(duplicated_names)}). "
+            "Use the input_names or output_names arguments to specify other names"
         )
-        if duplicated_names:
-            raise ValueError(
-                f"The exported file is not valid: names used internally by the graph ({', '.join(duplicated_names)}). "
-                "Use the input_names or output_names arguments to specify other names"
-            )
 
     # PyTorch does not raise an error if the model forces a batch size
-    if program is not None and "dynamic_shapes" not in kwargs:
-        graph = program.model.graph
+    if "dynamic_shapes" not in kwargs:
         items = [*zip(graph.inputs, input_axes), *zip(graph.outputs, output_axes)]
         if any(
             item.shape is not None and len(item.shape) > axis and isinstance(item.shape[axis], int)

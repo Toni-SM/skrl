@@ -332,7 +332,8 @@ def test_shared_model(tmp_path):
     [
         ({"observations": torch.zeros((2, 4)), "states": torch.zeros((3, 3))}, "different batch sizes"),
         ({"observations": torch.zeros((2, 4)), "rnn": [torch.zeros((1, 3, 8))]}, "different batch sizes"),
-        ({"observations": np.zeros((2, 4))}, r"Invalid example input \(observations\)"),
+        ({"observations": [0.0, 0.0]}, r"Invalid example input \(observations\)"),
+        ({"observations": np.zeros((2, 5))}, r"Invalid example input \(observations\): a flattened tensor"),
         ({"observations": {"a": torch.zeros((2, 4))}}, r"Invalid example input \(observations\)"),
         ({"observations": torch.zeros((2, 2, 2))}, r"Invalid example input \(observations\): a flattened tensor"),
         ({"states": torch.zeros((2, 3, 1))}, r"Invalid example input \(states\): a flattened tensor"),
@@ -345,7 +346,9 @@ def test_shared_model(tmp_path):
             r"reserved names are used \(rnn_0_in\)",
         ),
         ({"rnn": torch.zeros((1, 2, 8))}, r"Invalid example input \(rnn\)"),
-        ({"custom": np.zeros((2, 2))}, r"Invalid example input \(custom\): NumPy"),
+        ({"custom": np.zeros(())}, r"Invalid example input \(custom\)"),
+        ({"custom": np.array(["a", "b"])}, r"Invalid example input \(custom\): can't convert"),
+        ({"rnn": [np.array(["a", "b"])]}, r"Invalid example input \(rnn\): can't convert"),
         ({"custom": torch.zeros(())}, r"Invalid example input \(custom\)"),
     ],
 )
@@ -639,6 +642,54 @@ def test_recurrent_policy(monkeypatch, tmp_path, device, rnn, num_states, specif
             actions, *rnn_states = session.run(None, feed)
             for value, expected in zip([actions, *rnn_states], [outputs["mean_actions"], *expected_rnn]):
                 torch.testing.assert_close(torch.tensor(value), expected.cpu(), rtol=1e-4, atol=5e-5)
+
+
+@requires_exporter
+def test_numpy_inputs(tmp_path):
+    onnxruntime = pytest.importorskip("onnxruntime")
+
+    class NumpyPolicy(RecurrentPolicy):
+        def compute(self, inputs, role=""):
+            actions, outputs = super().compute(inputs, role)
+            return actions + (inputs["offset"] * inputs["index"]).float().unsqueeze(-1) * inputs["mask"], outputs
+
+    policy = NumpyPolicy(rnn="LSTM", num_states=3).eval()
+    inputs = {
+        "observations": np.zeros((2, 4), dtype=np.float32)[::-1],  # negative strides
+        "states": np.zeros((2, 3), dtype=np.float32),
+        "rnn": [np.zeros((2, 2, 8), dtype=np.float32)] * 2,
+        "offset": np.zeros(2),
+        "index": np.array([0, 1], dtype=np.int64),
+        "mask": np.array([[True], [False]]),
+    }
+    export_model_to_onnx(policy, path=tmp_path / "policy.onnx", inputs=inputs)
+    # the given inputs are not modified
+    assert all(isinstance(item, np.ndarray) for item in [inputs["observations"], *inputs["rnn"], inputs["index"]])
+
+    # the data types are preserved
+    session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
+    assert {item.name: item.type for item in session.get_inputs()} == {
+        "observations": "tensor(float)",
+        "states": "tensor(float)",
+        "rnn_0_in": "tensor(float)",
+        "rnn_1_in": "tensor(float)",
+        "offset": "tensor(double)",
+        "index": "tensor(int64)",
+        "mask": "tensor(bool)",
+    }
+    inputs = {
+        "observations": torch.randn((5, 4)),
+        "states": torch.randn((5, 3)),
+        "rnn": [torch.randn((2, 5, 8)), torch.randn((2, 5, 8))],
+        "offset": torch.randn(5, dtype=torch.float64),
+        "index": torch.arange(5),
+        "mask": torch.tensor([[True], [False], [True], [False], [True]]),
+    }
+    expected_actions = policy.act(inputs)[1]["mean_actions"].detach()
+    rnn = inputs.pop("rnn")
+    feed = {name: value.numpy() for name, value in {**inputs, "rnn_0_in": rnn[0], "rnn_1_in": rnn[1]}.items()}
+    actions = session.run(["actions"], feed)[0]
+    torch.testing.assert_close(torch.tensor(actions), expected_actions, rtol=1e-4, atol=1e-5)
 
 
 @requires_exporter

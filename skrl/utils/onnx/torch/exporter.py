@@ -63,7 +63,8 @@ def export_model_to_onnx(
 
         For any other key, tensors (whose first dimension must be the batch size) are inputs of the exported model,
         while the remaining values, including containers of tensors, are constants (used as they are).
-        NumPy arrays are not supported.
+        NumPy arrays (also inside the ``"rnn"`` list, but not inside other containers) are converted to tensors,
+        preserving their data type, which must be the one expected by the model (typically ``float32``).
     :param observation_preprocessor: Observation preprocessor. If not specified, the observations are not preprocessed.
     :param state_preprocessor: State preprocessor. If not specified, the states are not preprocessed.
     :param stochastic_evaluation: Whether to export the (sampled) actions rather than the mean actions
@@ -86,19 +87,25 @@ def export_model_to_onnx(
         >>> observations = flatten_tensorized_space(tensorize_space(space, space.sample(), device="cpu"))
         >>> export_model_to_onnx(model, path="exported/model.onnx", inputs={"observations": observations})
     """
-    # compare the release segment only, to support pre-release versions (e.g. 2.8.0a0)
+    # check for PyTorch compatibility
     if version.parse(torch.__version__).release < (2, 8):
         raise RuntimeError(f"Unsupported PyTorch version ({torch.__version__}): PyTorch 2.8 or later is required")
 
     # split the inputs into the ones of the exported model (tensors) and constants
     tensors, constants = {}, {}
     for name, value in (inputs or {}).items():
-        if isinstance(value, np.ndarray):
-            raise ValueError(f"Invalid example input ({name}): NumPy arrays are not supported, use tensors instead")
+        try:
+            if isinstance(value, np.ndarray):
+                value = torch.tensor(value.copy())  # copy to support negative strides
+            elif isinstance(value, (list, tuple)) and name == "rnn":
+                value = [torch.tensor(item.copy()) if isinstance(item, np.ndarray) else item for item in value]
+        except (TypeError, ValueError) as e:
+            raise ValueError(f"Invalid example input ({name}): {e}") from e
         is_constant = name not in ("observations", "states", "taken_actions", "rnn") and not isinstance(
             value, torch.Tensor
         )
         (constants if is_constant else tensors)[name] = value
+
     exporter = _ModelExporter(
         model=model,
         role=role,
@@ -220,11 +227,11 @@ class _ModelExporter(torch.nn.Module):
         self._stochastic_evaluation = stochastic_evaluation
 
         self._model = _copy_module(model, device=self.device)
+        self._observation_preprocessor = _copy_module(observation_preprocessor, device=self.device)
+        self._state_preprocessor = _copy_module(state_preprocessor, device=self.device)
         # discard the output cached by shared models. Otherwise, it would be exported as a constant.
         # Set it even if it does not exist, since shared models may not define it until they act as policy
         self._model._shared_output = None
-        self._observation_preprocessor = _copy_module(observation_preprocessor, device=self.device)
-        self._state_preprocessor = _copy_module(state_preprocessor, device=self.device)
 
         self.eval()
         self.requires_grad_(False)

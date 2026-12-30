@@ -20,7 +20,7 @@ from skrl.models.torch import (
 )
 from skrl.resources.preprocessors.torch import RunningStandardScaler
 from skrl.utils.model_instantiators.torch import gaussian_model, shared_model
-from skrl.utils.onnx.torch import export_policy_as_onnx
+from skrl.utils.onnx.torch import export_policy_to_onnx
 from skrl.utils.onnx.torch.exporter import _PolicyExporter
 from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space, unflatten_tensorized_space
 
@@ -78,7 +78,7 @@ def create_preprocessor(size, *, device):
 def export_and_load(policy, path, **kwargs):
     """Export the policy and return a function that runs the exported file"""
     onnxruntime = pytest.importorskip("onnxruntime")
-    export_policy_as_onnx(policy, path=str(path), **kwargs)
+    export_policy_to_onnx(policy, path=str(path), **kwargs)
     session = onnxruntime.InferenceSession(str(path / "policy.onnx"), providers=["CPUExecutionProvider"])
     names = [item.name for item in session.get_inputs()]
     assert [item.name for item in session.get_outputs()] == ["actions"]
@@ -350,7 +350,7 @@ def test_invalid_example_inputs(tmp_path, inputs, match):
     policy = create_policy(GaussianMixin)
     policy.act({"observations": torch.zeros((1, 4))})
     with pytest.raises(ValueError, match=match):
-        export_policy_as_onnx(policy, path=str(tmp_path / "exported"), inputs=inputs)
+        export_policy_to_onnx(policy, path=str(tmp_path / "exported"), inputs=inputs)
     assert not (tmp_path / "exported").exists()
 
 
@@ -377,12 +377,12 @@ def test_fixed_batch_size(monkeypatch, tmp_path, fixed):
     messages = []
     monkeypatch.setattr(logger, "warning", messages.append)
     inputs = {"command": torch.zeros((2, 2)), "rnn": [torch.zeros((1, 2, 2))]}
-    export_policy_as_onnx(FixedPolicy(), path=str(tmp_path), inputs=inputs)
+    export_policy_to_onnx(FixedPolicy(), path=str(tmp_path), inputs=inputs)
     assert any("batch size" in message for message in messages) == bool(fixed)
 
     # no warning if the user defines the dynamic shapes
     messages.clear()
-    export_policy_as_onnx(FixedPolicy(), path=str(tmp_path), inputs=inputs, dynamic_shapes=None)
+    export_policy_to_onnx(FixedPolicy(), path=str(tmp_path), inputs=inputs, dynamic_shapes=None)
     assert not any("batch size" in message for message in messages)
 
 
@@ -390,7 +390,7 @@ def test_fixed_batch_size(monkeypatch, tmp_path, fixed):
 @pytest.mark.parametrize("rnn", [[], [torch.zeros((2, 2, 8))] * 2, [torch.zeros((1, 2, 8))], [torch.zeros((2, 2, 9))]])
 def test_invalid_rnn_states(tmp_path, rnn):
     with pytest.raises(ValueError, match="according to the policy's specification"):
-        export_policy_as_onnx(RecurrentPolicy(rnn="GRU"), path=str(tmp_path / "exported"), inputs={"rnn": rnn})
+        export_policy_to_onnx(RecurrentPolicy(rnn="GRU"), path=str(tmp_path / "exported"), inputs={"rnn": rnn})
     assert not (tmp_path / "exported").exists()
 
 
@@ -401,7 +401,41 @@ def test_unbatched_observations(tmp_path):
     policy.observation_space = gymnasium.spaces.Box(-1, 1, (3, 4))
     policy.act({"observations": torch.zeros((1, 12))})
     with pytest.raises(ValueError, match=r"\(batch size, 12\) is expected. Got shape \(3, 4\)"):
-        export_policy_as_onnx(policy, path=str(tmp_path), inputs={"observations": torch.zeros((3, 4))})
+        export_policy_to_onnx(policy, path=str(tmp_path), inputs={"observations": torch.zeros((3, 4))})
+
+
+@requires_exporter
+@pytest.mark.parametrize("name", ["observations", "rnn"])
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_data_type(monkeypatch, tmp_path, name, dtype):
+    messages = []
+    monkeypatch.setattr(logger, "warning", messages.append)
+    monkeypatch.setattr(torch.onnx, "export", lambda *args, **kwargs: None)
+    inputs = {"observations": torch.zeros((2, 4), dtype=dtype), "rnn": [torch.zeros((2, 2, 8), dtype=dtype)]}
+    export_policy_to_onnx(RecurrentPolicy(rnn="GRU"), path=str(tmp_path), inputs={name: inputs[name]})
+    messages = [message for message in messages if "data type" in message]
+    assert len(messages) == (dtype == torch.float64)
+    assert all(f"{name}: torch.float64" in message for message in messages)
+
+
+@requires_exporter
+def test_multidimensional_multidiscrete_observations(tmp_path):
+    space = gymnasium.spaces.MultiDiscrete([[2, 3], [4, 5]])
+
+    class MultiDiscretePolicy(DeterministicMixin, Model):
+        def __init__(self):
+            Model.__init__(self, observation_space=space, action_space=gymnasium.spaces.Box(-1, 1, (2,)), device="cpu")
+            DeterministicMixin.__init__(self)
+            self.net = torch.nn.Linear(4, 2)
+
+        def compute(self, inputs, role=""):
+            return self.net(inputs["observations"].float()), {}
+
+    policy = MultiDiscretePolicy()
+    observations = torch.tensor([[1, 2, 3, 4], [0, 1, 2, 3]], dtype=torch.int32)
+    module = export_and_load(policy, tmp_path, inputs={"observations": observations})
+    expected_actions = policy.net(observations.float()).detach()
+    torch.testing.assert_close(module(observations), expected_actions, rtol=1e-4, atol=1e-5)
 
 
 @requires_exporter
@@ -421,7 +455,7 @@ def test_custom_inputs(tmp_path):
     policy.net = torch.nn.Identity()
     # tensors are inputs of the exported file, the remaining values are constants
     inputs = {"command": torch.zeros(1), "scale": 3.0, "taken_actions": torch.zeros((1, 2))}
-    export_policy_as_onnx(policy, path=str(tmp_path), inputs=inputs)
+    export_policy_to_onnx(policy, path=str(tmp_path), inputs=inputs)
     assert list(inputs) == ["command", "scale", "taken_actions"]
 
     session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
@@ -479,7 +513,7 @@ def test_recurrent_policy(monkeypatch, tmp_path, device, rnn, num_states, specif
     policy = RecurrentPolicy(rnn=rnn, num_states=num_states, device=device).eval()
     preprocessor = create_preprocessor(4, device=device)
     num_rnn = len(policy.get_specification()["rnn"]["sizes"])
-    export_policy_as_onnx(
+    export_policy_to_onnx(
         policy,
         path=str(tmp_path),
         inputs={"rnn": [torch.zeros((2, 1, 8))] * num_rnn} if specify_rnn else None,
@@ -554,7 +588,7 @@ def test_q_network(tmp_path):
     policy = create_policy(DeterministicMixin, action_space=gymnasium.spaces.Discrete(3))
     for stochastic_evaluation in [True, False]:
         with pytest.raises(ValueError, match="Q-networks"):
-            export_policy_as_onnx(policy, path=str(tmp_path / "exported"), stochastic_evaluation=stochastic_evaluation)
+            export_policy_to_onnx(policy, path=str(tmp_path / "exported"), stochastic_evaluation=stochastic_evaluation)
     assert not (tmp_path / "exported").exists()
 
 
@@ -603,18 +637,18 @@ def test_onnx_kwargs(monkeypatch, tmp_path):
     policy = create_policy(GaussianMixin)
     policy.act({"observations": torch.zeros((1, 4))})
 
-    export_policy_as_onnx(policy, path=str(tmp_path))
+    export_policy_to_onnx(policy, path=str(tmp_path))
     assert calls[-1]["opset_version"] == 18
     assert calls[-1]["external_data"] is False
 
-    export_policy_as_onnx(policy, path=str(tmp_path), opset_version=20, external_data=True)
+    export_policy_to_onnx(policy, path=str(tmp_path), opset_version=20, external_data=True)
     assert calls[-1]["dynamo"] is True
     assert calls[-1]["opset_version"] == 20
     assert calls[-1]["external_data"] is True
 
     # the legacy (TorchScript-based) exporter cannot be selected
     with pytest.raises(TypeError, match="dynamo"):
-        export_policy_as_onnx(policy, path=str(tmp_path), dynamo=False)
+        export_policy_to_onnx(policy, path=str(tmp_path), dynamo=False)
 
 
 @requires_exporter
@@ -624,7 +658,7 @@ def test_onnx_names(tmp_path):
     policy.act({"observations": torch.zeros((1, 4))})
 
     # the batch size is dynamic regardless of the names
-    export_policy_as_onnx(policy, path=str(tmp_path), input_names=["x"], output_names=["y"])
+    export_policy_to_onnx(policy, path=str(tmp_path), input_names=["x"], output_names=["y"])
     session = onnxruntime.InferenceSession(str(tmp_path / "policy.onnx"), providers=["CPUExecutionProvider"])
     assert session.run(["y"], {"x": np.zeros((7, 4), dtype=np.float32)})[0].shape == (7, 2)
 
@@ -633,7 +667,7 @@ def test_onnx_names(tmp_path):
 def test_unsupported_version(monkeypatch, tmp_path, torch_version):
     monkeypatch.setattr(torch, "__version__", torch_version)
     with pytest.raises(RuntimeError, match="PyTorch 2.8 or later is required"):
-        export_policy_as_onnx(create_policy(GaussianMixin), path=str(tmp_path / "exported"))
+        export_policy_to_onnx(create_policy(GaussianMixin), path=str(tmp_path / "exported"))
     assert not (tmp_path / "exported").exists()
 
 
@@ -643,7 +677,7 @@ def test_pre_release_version(monkeypatch, tmp_path):
     monkeypatch.setattr(torch, "__version__", "2.8.0a0+5228986c39.nv25.6")
     policy = create_policy(GaussianMixin)
     policy.act({"observations": torch.zeros((1, 4))})
-    export_policy_as_onnx(policy, path=str(tmp_path))
+    export_policy_to_onnx(policy, path=str(tmp_path))
 
 
 @requires_exporter
@@ -651,7 +685,7 @@ def test_compiled_policy(tmp_path):
     policy = create_policy(CategoricalMixin, action_space=gymnasium.spaces.Discrete(3))
     policy.act({"observations": torch.zeros((1, 4))})
     with pytest.raises(ValueError, match="Unsupported policy"):
-        export_policy_as_onnx(torch.compile(policy), path=str(tmp_path))
+        export_policy_to_onnx(torch.compile(policy), path=str(tmp_path))
 
     policy = create_policy(GaussianMixin)
     observations = torch.randn((5, 4))
@@ -667,6 +701,6 @@ def test_opset_version(tmp_path):
     onnx = pytest.importorskip("onnx")
     policy = create_policy(GaussianMixin)
     policy.act({"observations": torch.zeros((1, 4))})
-    export_policy_as_onnx(policy, path=str(tmp_path))
+    export_policy_to_onnx(policy, path=str(tmp_path))
     opsets = {item.domain: item.version for item in onnx.load(str(tmp_path / "policy.onnx")).opset_import}
     assert opsets[""] == 18

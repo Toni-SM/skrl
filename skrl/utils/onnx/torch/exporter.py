@@ -13,10 +13,10 @@ import torch
 from skrl import config, logger
 from skrl.models.torch import CategoricalMixin, DeterministicMixin, Model, MultiCategoricalMixin
 from skrl.utils.framework.torch.types import Device, Tensor
-from skrl.utils.spaces.torch import compute_space_size, flatten_tensorized_space, sample_space, tensorize_space
+from skrl.utils.spaces.torch import flatten_tensorized_space, sample_space, tensorize_space
 
 
-def export_policy_as_onnx(
+def export_policy_to_onnx(
     policy: Model,
     *,
     path: str,
@@ -71,12 +71,12 @@ def export_policy_as_onnx(
     Example::
 
         # export a policy given a sample of its (e.g. composite) observation space
-        >>> from skrl.utils.onnx.torch import export_policy_as_onnx
+        >>> from skrl.utils.onnx.torch import export_policy_to_onnx
         >>> from skrl.utils.spaces.torch import flatten_tensorized_space, tensorize_space
         >>>
         >>> space = policy.observation_space
         >>> observations = flatten_tensorized_space(tensorize_space(space, space.sample(), device="cpu"))
-        >>> export_policy_as_onnx(policy, path="exported", inputs={"observations": observations})
+        >>> export_policy_to_onnx(policy, path="exported", inputs={"observations": observations})
     """
     # compare the release segment only, to support pre-release versions (e.g. 2.8.0a0)
     if version.parse(torch.__version__).release < (2, 8):
@@ -210,11 +210,6 @@ class _PolicyExporter(torch.nn.Module):
         :raises ValueError: If the example inputs are not valid or cannot be created.
         """
 
-        def sample(space: gymnasium.Space) -> Tensor:
-            # process samples as the environment wrappers do, to get the same data type
-            samples = sample_space(space, batch_size=batch_size, backend="numpy")
-            return flatten_tensorized_space(tensorize_space(space, samples, device=self._device))
-
         def prepare(value: Tensor, *, dim: int) -> Tensor:
             # ensure a batch size greater than 1, since PyTorch may treat dimensions of size 1 as constants
             value = value.to(self._device)
@@ -237,9 +232,9 @@ class _PolicyExporter(torch.nn.Module):
                 raise ValueError(
                     f"Unsupported observation space ({self._policy.observation_space}): specify example observations"
                 )
-            observations = sample(self._policy.observation_space)
+            observations = self._sample(self._policy.observation_space, batch_size=batch_size)
         if states is None and self._policy.num_states:
-            states = sample(self._policy.state_space)
+            states = self._sample(self._policy.state_space, batch_size=batch_size)
         if rnn is None:
             rnn = [torch.zeros((size[0], batch_size, *size[2:])) for size in self._get_rnn_sizes()]
 
@@ -250,6 +245,17 @@ class _PolicyExporter(torch.nn.Module):
             example_inputs["rnn"] = [prepare(item, dim=1) for item in rnn]
         example_inputs.update({k: prepare(v, dim=0) for k, v in inputs.items()})
         return example_inputs
+
+    def _sample(self, space: gymnasium.Space, *, batch_size: int) -> Tensor:
+        """Sample a space, processing the samples as the environment wrappers do.
+
+        :param space: Space to sample.
+        :param batch_size: Batch size.
+
+        :return: Flattened samples, with the same shape and data type as the ones returned by the environment wrappers.
+        """
+        samples = sample_space(space, batch_size=batch_size, backend="numpy")
+        return flatten_tensorized_space(tensorize_space(space, samples, device=self._device))
 
     def _get_rnn_sizes(self) -> list[tuple[int, ...]]:
         """Get the size of the RNN states from the policy's specification.
@@ -277,7 +283,7 @@ class _PolicyExporter(torch.nn.Module):
             if name not in inputs:
                 continue
             shape = tuple(inputs[name].shape)
-            size = None if space is None else compute_space_size(space, occupied_size=True)
+            size = None if space is None else self._sample(space, batch_size=1).shape[1]
             if len(shape) != 2 or (size and shape[1] != size):
                 raise ValueError(
                     f"Invalid example input ({name}): a flattened tensor with shape "
@@ -302,6 +308,16 @@ class _PolicyExporter(torch.nn.Module):
                     "Invalid example input (rnn): the (number of layers, number of features) of the RNN states "
                     f"must be {sizes}, according to the policy's specification. Got {shapes}"
                 )
+
+        # PyTorch may export the policy, without errors, to a file that cannot be loaded if the data types are mixed
+        dtypes = {parameter.dtype for parameter in self._policy.parameters() if parameter.is_floating_point()}
+        for name, value in inputs.items():
+            for item in value if name == "rnn" else [value]:
+                if dtypes and item.is_floating_point() and item.dtype not in dtypes:
+                    logger.warning(
+                        f"The data type of the example input ({name}: {item.dtype}) differs from the policy's one "
+                        f"({', '.join(sorted(map(str, dtypes)))}). The exported file may not be valid"
+                    )
 
     def forward(self, inputs: dict[str, Any]) -> tuple[Tensor, ...]:
         """Compute the actions for the given inputs.

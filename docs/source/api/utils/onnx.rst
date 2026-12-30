@@ -59,19 +59,19 @@ Usage
 
         .. literalinclude:: ../../snippets/utils_onnx.py
             :language: python
-            :start-after: [start-export_policy_as_onnx-torch]
-            :end-before: [end-export_policy_as_onnx-torch]
+            :start-after: [start-export_policy_to_onnx-torch]
+            :end-before: [end-export_policy_to_onnx-torch]
 
         Recurrent policies:
 
         .. literalinclude:: ../../snippets/utils_onnx.py
             :language: python
-            :start-after: [start-export_policy_as_onnx-rnn-torch]
-            :end-before: [end-export_policy_as_onnx-rnn-torch]
+            :start-after: [start-export_policy_to_onnx-rnn-torch]
+            :end-before: [end-export_policy_to_onnx-rnn-torch]
 
 |
 
 API (PyTorch)
 ^^^^^^^^^^^^^
 
-.. autofunction:: skrl.utils.onnx.torch.export_policy_as_onnx
+.. autofunction:: skrl.utils.onnx.torch.export_policy_to_onnx

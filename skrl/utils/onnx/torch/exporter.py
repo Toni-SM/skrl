@@ -71,7 +71,8 @@ def export_model_to_onnx(
         for stochastic models (e.g. policies).
     :param device: Device on which the model is exported.
     :param kwargs: Additional keyword arguments for :py:func:`torch.onnx.export`
-        (e.g. ``opset_version``, 18 by default).
+        (e.g. ``opset_version``, 18 by default, or ``external_data``, ``False`` by default,
+        to save the model weights in the ONNX file rather than in a separate one).
         The ``dynamo`` argument cannot be specified, since it is always enabled.
 
     :raises RuntimeError: If the installed PyTorch version is not supported.

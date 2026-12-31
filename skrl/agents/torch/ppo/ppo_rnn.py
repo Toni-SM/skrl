@@ -368,12 +368,20 @@ class PPO_RNN(Agent):
             )
 
             # reset states if the episodes have ended
-            finished_episodes = (terminated | truncated).nonzero(as_tuple=False)
-            if finished_episodes.numel():
-                for rnn_state in self._rnn_final_states["policy"]:
-                    rnn_state[:, finished_episodes[:, 0]] = 0
-                if self.policy is not self.value:
-                    for rnn_state in self._rnn_final_states["value"]:
+            done = terminated | truncated
+            states_to_reset = self._rnn_final_states["policy"]
+            if self.policy is not self.value:
+                states_to_reset = itertools.chain(states_to_reset, self._rnn_final_states["value"])
+
+            if done.is_cuda:
+                # Keep the reset on device. Finding a variable number of indices forces a host sync.
+                mask = done.bool().reshape(1, -1, 1)
+                for rnn_state in states_to_reset:
+                    rnn_state.masked_fill_(mask, 0)
+            else:
+                finished_episodes = done.nonzero(as_tuple=False)
+                if finished_episodes.numel():
+                    for rnn_state in states_to_reset:
                         rnn_state[:, finished_episodes[:, 0]] = 0
 
             self._rnn_initial_states = self._rnn_final_states.copy()  # copy to avoid aliasing

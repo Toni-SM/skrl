@@ -29,12 +29,12 @@ dependencies = [
 ]
 [project.optional-dependencies]
 torch = [
-  "torch>=1.11",
+  "torch>=2.5.0",
 ]
 jax = [
-  "jax>=0.4.31",
-  "jaxlib>=0.4.31",
-  "flax>=0.9.0",
+  "jax>=0.6.0",
+  "jaxlib>=0.6.0",
+  "flax>=0.10.7",
   "optax",
 ]
 warp = [
@@ -42,10 +42,10 @@ warp = [
   "warp-nn>=0.4.1",
 ]
 all = [
-  "torch>=1.11",
-  "jax>=0.4.31",
-  "jaxlib>=0.4.31",
-  "flax>=0.9.0",
+  "torch>=2.5.0",
+  "jax>=0.6.0",
+  "jaxlib>=0.6.0",
+  "flax>=0.10.7",
   "optax",
   "warp-lang>=1.15",
   "warp-nn>=0.4.1",

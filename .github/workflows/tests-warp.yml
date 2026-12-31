@@ -123,7 +123,7 @@ jobs:
         pytest tests/envs/wrappers/warp/test_gymnasium_envs.py
     - name: Run tests (Isaac Lab)
       run: |
-        python -m pip install --quiet torch==1.11.0
+        python -m pip install --quiet torch==2.5.0
         pytest tests/envs/wrappers/warp/test_isaaclab_envs.py
     - name: Run tests (ManiSkill)
       continue-on-error: true

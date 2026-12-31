@@ -100,9 +100,7 @@ class _Config(object):
                     except RuntimeError as e:
                         logger.warning(f"Invalid device specification ({device}): {e}")
                 if _device is None:
-                    _device = torch.device(
-                        "cuda:0" if torch.cuda.is_available() else "cpu"
-                    )  # torch.get_default_device() was introduced in version 2.3.0
+                    _device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
                 # validate device
                 if validate:
                     try:

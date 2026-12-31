@@ -5,7 +5,6 @@ from typing import Any, Sequence
 
 import itertools
 import gymnasium
-from packaging import version
 
 import torch
 import torch.nn as nn
@@ -235,10 +234,7 @@ class MATD3(MultiAgent):
 
         # set up automatic mixed precision
         self._device_type = torch.device(self.device).type
-        if version.parse(torch.__version__) >= version.parse("2.4"):
-            self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
-        else:
-            self.scaler = torch.cuda.amp.GradScaler(enabled=self.cfg.mixed_precision)
+        self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
 
         # set up optimizers and learning rate schedulers
         self.policy_optimizers = {}

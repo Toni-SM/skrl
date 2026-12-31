@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Any
 
 import gymnasium
-from packaging import version
 
 import torch
 import torch.nn.functional as F
@@ -63,10 +62,7 @@ class CEM(Agent):
 
         # set up automatic mixed precision
         self._device_type = torch.device(self.device).type
-        if version.parse(torch.__version__) >= version.parse("2.4"):
-            self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
-        else:
-            self.scaler = torch.cuda.amp.GradScaler(enabled=self.cfg.mixed_precision)
+        self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
 
         # set up optimizer and learning rate scheduler
         if self.policy is not None:

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from packaging import version
-
 import torch
 from torch.optim.lr_scheduler import _LRScheduler
 
@@ -19,7 +17,6 @@ class KLAdaptiveLR(_LRScheduler):
         kl_factor: float = 2,
         lr_factor: float = 1.5,
         last_epoch: int = -1,
-        verbose: bool = False,
     ) -> None:
         """Adaptive KL scheduler.
 
@@ -37,7 +34,6 @@ class KLAdaptiveLR(_LRScheduler):
         :param kl_factor: The number used to modify the KL divergence threshold.
         :param lr_factor: The number used to modify the learning rate.
         :param last_epoch: The index of last epoch.
-        :param verbose: Verbose mode.
 
         Example::
 
@@ -47,13 +43,7 @@ class KLAdaptiveLR(_LRScheduler):
             >>>     kl_divergence = ...
             >>>     scheduler.step(kl_divergence)
         """
-        if version.parse(torch.__version__) >= version.parse("2.7"):
-            super().__init__(optimizer, last_epoch)
-        else:
-            if version.parse(torch.__version__) >= version.parse("2.2"):
-                super().__init__(optimizer, last_epoch, "deprecated")
-            else:
-                super().__init__(optimizer, last_epoch, verbose)
+        super().__init__(optimizer, last_epoch)
 
         self.kl_threshold = kl_threshold
         self.min_lr = min_lr

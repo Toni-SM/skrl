@@ -26,14 +26,20 @@ def _copyto(dst, src):
     return dst.at[:].set(src)
 
 
-@jax.jit
+# donate the destination buffer to update it in-place, instead of copying the whole tensor on each write
+@functools.partial(jax.jit, donate_argnames=("dst",))
 def _copyto_i(dst, src, i):
     return dst.at[i].set(src)
 
 
-@jax.jit
+@functools.partial(jax.jit, donate_argnames=("dst",))
 def _copyto_i_j(dst, src, i, j):
     return dst.at[i, j].set(src)
+
+
+@jax.jit
+def _sample_by_index(tensors: list[Tensor | None], indexes: Tensor) -> list[Tensor | None]:
+    return [None if tensor is None else tensor.reshape(-1, *tensor.shape[2:])[indexes] for tensor in tensors]
 
 
 class Memory(ABC):
@@ -76,8 +82,6 @@ class Memory(ABC):
         self.memory_index = 0
         # - allocation
         self.tensors = {}
-        self.tensors_view = {}
-        self._views = True  # whether the views are not array copies
         # - sampling
         self.sampling_indexes = None
         self.all_sequence_indexes = np.concatenate(
@@ -104,7 +108,7 @@ class Memory(ABC):
         return self.memory_size * self.num_envs if self.filled else self.memory_index * self.num_envs + self.env_index
 
     def _tensors_view(self, name: str) -> Tensor:
-        return self.tensors_view[name] if self._views else self.tensors[name].reshape(-1, *self.tensors[name].shape[2:])
+        return self.tensors[name].reshape(-1, *self.tensors[name].shape[2:])
 
     def share_memory(self) -> None:
         """Set the tensors to be shared between processes."""
@@ -114,12 +118,17 @@ class Memory(ABC):
     def get_tensor_names(self) -> list[str]:
         """Get the name of the internal tensors, sorted alphabetically.
 
-        :return: Tensor names without the internal prefix (``_tensor_``).
+        :return: Tensor names.
         """
         return sorted(self.tensors.keys())
 
     def get_tensor_by_name(self, name: str) -> Tensor:
         """Get a tensor by its name.
+
+        .. warning::
+
+            The returned tensor is only valid until the next call to :py:meth:`add_samples`, which updates the memory
+            in-place. Make a copy of it (e.g.: ``jnp.copy``) if it needs to be used afterwards.
 
         :param name: Name of the tensor to get.
 
@@ -150,7 +159,6 @@ class Memory(ABC):
         """Create a new internal tensor in memory.
 
         The tensor will have a 3-dimensional with shape ``(memory_size, num_envs, data_size)``.
-        The internal representation will use ``_tensor_<name>`` as the name of the class property.
 
         :param name: Tensor name (the name must follow the python PEP 8 style).
         :param size: Number of elements in the last dimension (effective data size).
@@ -179,19 +187,14 @@ class Memory(ABC):
             if dtype is not None and tensor.dtype != dtype:
                 raise ValueError(f"Tensor dtype ({dtype}) doesn't match the existing one ({tensor.dtype}): '{name}'")
             return False
-        # create tensor (_tensor_<name>) and add it to the internal storage
+        # create tensor and add it to the internal storage
         shape = (self.memory_size, self.num_envs, *(size if isinstance(size, (tuple, list)) else [size]))
-        setattr(self, f"_tensor_{name}", jnp.zeros(shape, device=self.device, dtype=dtype))
-        # update internal variables
-        self.tensors[name] = getattr(self, f"_tensor_{name}")
-        self.tensors_view[name] = self.tensors[name].reshape((-1, *shape[2:]))
+        self.tensors[name] = jnp.zeros(shape, device=self.device, dtype=dtype)
         # fill the new (float) tensor with NaN. This is useful for early misuse detection.
         tensor = self.tensors[name]
         if tensor.dtype == np.float32 or tensor.dtype == np.float64:
             with jax.default_device(self.device):
                 self.tensors[name] = _copyto(tensor, float("nan"))
-        # check views
-        self._views = False  # TODO: check if views are available
         return True
 
     def reset(self) -> None:
@@ -304,11 +307,8 @@ class Memory(ABC):
         :return: Sampled data from tensors sorted according to their position in the list of names.
             The sampled tensors will have the following shape: ``(number_of_indexes, data_size)``.
         """
-        if mini_batches > 1:
-            batches = np.array_split(indexes, mini_batches)
-            views = [self._tensors_view(name) if name in self.tensors else None for name in names]
-            return [[None if view is None else view[batch] for view in views] for batch in batches]
-        return [[self._tensors_view(name)[indexes] if name in self.tensors else None for name in names]]
+        tensors = [self.tensors.get(name) for name in names]
+        return [_sample_by_index(tensors, batch) for batch in np.array_split(indexes, mini_batches)]
 
     def sample_all(self, names: list[str], *, mini_batches: int = 1, sequence_length: int = 1) -> list[list[Tensor]]:
         """Sample all data from memory.

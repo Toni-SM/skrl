@@ -699,73 +699,76 @@ class HATRPO(MultiAgent):
         policy_loss_gradient = torch.autograd.grad(policy_loss, policy.parameters())
         flat_policy_loss_gradient = torch.cat([gradient.view(-1) for gradient in policy_loss_gradient])
 
-        # compute the search direction using the conjugate gradient algorithm
-        search_direction = conjugate_gradient(
-            policy=policy,
-            observations=sampled_observations,
-            states=sampled_states,
-            b=flat_policy_loss_gradient.data,
-            damping=self.cfg.damping[uid],
-            num_iterations=self.cfg.conjugate_gradient_steps[uid],
-        )
-
-        # compute step size and full step
-        xHx = (
-            search_direction
-            * fisher_vector_product(
+        # A zero gradient has no search direction. Skip only the local policy
+        # step so all workers still synchronize and the critic still trains.
+        if flat_policy_loss_gradient.any():
+            # compute the search direction using the conjugate gradient algorithm
+            search_direction = conjugate_gradient(
                 policy=policy,
                 observations=sampled_observations,
                 states=sampled_states,
-                vector=search_direction,
+                b=flat_policy_loss_gradient.data,
                 damping=self.cfg.damping[uid],
+                num_iterations=self.cfg.conjugate_gradient_steps[uid],
             )
-        ).sum(0, keepdim=True)
-        step_size = torch.sqrt(2 * self.cfg.max_kl_divergence[uid] / xHx)[0]
-        full_step = step_size * search_direction
 
-        # backtracking line search
-        restore_policy_flag = True
-        backup_policy.update_parameters(policy)
-        params = parameters_to_vector(policy.parameters()).detach()
-
-        expected_improvement = (flat_policy_loss_gradient * full_step).sum(0, keepdim=True)
-
-        with torch.no_grad():
-            for alpha in [
-                self.cfg.step_fraction[uid] * self.cfg.backtrack_ratio[uid] ** i
-                for i in range(self.cfg.max_backtrack_steps[uid])
-            ]:
-                new_params = params + alpha * full_step
-                vector_to_parameters(new_params, policy.parameters())
-
-                kl = kl_divergence(
-                    policy_1=backup_policy,
-                    policy_2=policy,
-                    observations=sampled_observations,
-                    states=sampled_states,
-                )
-                loss = surrogate_loss(
+            # compute step size and full step
+            xHx = (
+                search_direction
+                * fisher_vector_product(
                     policy=policy,
                     observations=sampled_observations,
                     states=sampled_states,
-                    actions=sampled_actions,
-                    log_prob=sampled_log_prob,
-                    advantages=sampled_advantages,
-                    factor=sampled_factor,
+                    vector=search_direction,
+                    damping=self.cfg.damping[uid],
                 )
+            ).sum(0, keepdim=True)
+            step_size = torch.sqrt(2 * self.cfg.max_kl_divergence[uid] / xHx)[0]
+            full_step = step_size * search_direction
 
-                # accept the step if it satisfies the KL divergence constraint and if the surrogate objective
-                # improves by at least a fraction of the improvement expected (first-order) for the step
-                if (
-                    kl < self.cfg.max_kl_divergence[uid]
-                    and loss - policy_loss > 0
-                    and (loss - policy_loss) / (alpha * expected_improvement) > self.cfg.accept_ratio[uid]
-                ):
-                    restore_policy_flag = False
-                    break
+            # backtracking line search
+            restore_policy_flag = True
+            backup_policy.update_parameters(policy)
+            params = parameters_to_vector(policy.parameters()).detach()
 
-        if restore_policy_flag:
-            policy.update_parameters(backup_policy)
+            expected_improvement = (flat_policy_loss_gradient * full_step).sum(0, keepdim=True)
+
+            with torch.no_grad():
+                for alpha in [
+                    self.cfg.step_fraction[uid] * self.cfg.backtrack_ratio[uid] ** i
+                    for i in range(self.cfg.max_backtrack_steps[uid])
+                ]:
+                    new_params = params + alpha * full_step
+                    vector_to_parameters(new_params, policy.parameters())
+
+                    kl = kl_divergence(
+                        policy_1=backup_policy,
+                        policy_2=policy,
+                        observations=sampled_observations,
+                        states=sampled_states,
+                    )
+                    loss = surrogate_loss(
+                        policy=policy,
+                        observations=sampled_observations,
+                        states=sampled_states,
+                        actions=sampled_actions,
+                        log_prob=sampled_log_prob,
+                        advantages=sampled_advantages,
+                        factor=sampled_factor,
+                    )
+
+                    # accept the step if it satisfies the KL divergence constraint and if the surrogate objective
+                    # improves by at least a fraction of the improvement expected (first-order) for the step
+                    if (
+                        kl < self.cfg.max_kl_divergence[uid]
+                        and loss - policy_loss > 0
+                        and (loss - policy_loss) / (alpha * expected_improvement) > self.cfg.accept_ratio[uid]
+                    ):
+                        restore_policy_flag = False
+                        break
+
+            if restore_policy_flag:
+                policy.update_parameters(backup_policy)
 
         # average the policy parameters (updated without an optimizer) across all workers/processes in distributed runs
         if config.torch.is_distributed:

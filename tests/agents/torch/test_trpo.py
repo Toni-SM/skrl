@@ -9,6 +9,7 @@ import torch
 
 from skrl.agents.torch.trpo import TRPO as Agent
 from skrl.agents.torch.trpo import TRPO_CFG as AgentCfg
+from skrl.agents.torch.trpo import TRPO_RNN
 from skrl.memories.torch import RandomMemory
 from skrl.resources.preprocessors.torch import RunningStandardScaler
 from skrl.resources.schedulers.torch import KLAdaptiveLR
@@ -214,3 +215,61 @@ def test_agent(
     trainer = SequentialTrainer(cfg=cfg_trainer, env=env, agents=agent)
 
     trainer.train()
+
+
+@pytest.mark.parametrize("agent_cls", [Agent, TRPO_RNN])
+def test_equal_advantages_keep_policy_and_train_value(monkeypatch, agent_cls):
+    obs_space = gymnasium.spaces.Box(low=-1, high=1, shape=(2,))
+    act_space = gymnasium.spaces.Box(low=-1, high=1, shape=(1,))
+    network = [{"name": "net", "input": "OBSERVATIONS", "layers": [4], "activations": "tanh"}]
+    policy = gaussian_model(
+        observation_space=obs_space, action_space=act_space, device="cpu", network=network, output="ACTIONS"
+    )
+    value = deterministic_model(
+        observation_space=obs_space, action_space=act_space, device="cpu", network=network, output="ONE"
+    )
+    policy.init_state_dict(role="policy")
+    value.init_state_dict(role="value")
+    memory = RandomMemory(memory_size=1, num_envs=2, device="cpu")
+    agent = agent_cls(
+        models={"policy": policy, "value": value},
+        memory=memory,
+        cfg={
+            "rollouts": 1,
+            "learning_epochs": 1,
+            "mini_batches": 1,
+            "experiment": {"write_interval": 0, "checkpoint_interval": 0},
+        },
+        observation_space=obs_space,
+        action_space=act_space,
+        device="cpu",
+    )
+    agent.init()
+    obs = torch.zeros(2, 2)
+    agent._current_next_observations = obs
+    agent._current_next_states = None
+    with torch.no_grad():
+        actions, outputs = policy.act({"observations": obs}, role="policy")
+        values, _ = value.act({"observations": obs}, role="value")
+        memory.add_samples(
+            observations=obs,
+            actions=actions,
+            log_prob=outputs["log_prob"],
+            values=values,
+            rewards=values + 1,
+            terminated=torch.ones(2, 1, dtype=torch.bool),
+            truncated=torch.zeros(2, 1, dtype=torch.bool),
+        )
+    before = torch.nn.utils.parameters_to_vector(policy.parameters()).detach().clone()
+    critic = torch.nn.utils.parameters_to_vector(value.parameters()).detach().clone()
+    # A rejected trial can restore the original parameters and hide a NaN.
+    act = policy.act
+
+    def checked_act(*args, **kwargs):
+        assert torch.isfinite(torch.nn.utils.parameters_to_vector(policy.parameters())).all()
+        return act(*args, **kwargs)
+
+    monkeypatch.setattr(policy, "act", checked_act)
+    agent.update(timestep=0, timesteps=1)
+    torch.testing.assert_close(torch.nn.utils.parameters_to_vector(policy.parameters()), before)
+    assert not torch.equal(torch.nn.utils.parameters_to_vector(value.parameters()), critic)

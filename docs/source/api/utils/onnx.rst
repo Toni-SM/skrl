@@ -7,8 +7,8 @@ Utilities for working with `ONNX <https://onnx.ai/>`_ (Open Neural Network Excha
 
 |br| |hr|
 
-ONNX exporter
--------------
+Overview
+--------
 
 Utility for exporting trained models (e.g. policies, values, critics), together with their preprocessors,
 to ONNX files for deployment.
@@ -48,19 +48,38 @@ and set to zero when an episode starts.
 |
 
 Requirements
-^^^^^^^^^^^^
+------------
 
-This utility requires PyTorch 2.8 or later, and the following packages.
-The `ONNX Runtime <https://onnxruntime.ai/>`_ package is only required to run the exported file:
+.. tabs::
 
-.. code-block:: bash
+    .. group-tab:: |_4| |pytorch| |_4|
 
-    pip install onnx onnxscript onnxruntime
+        This utility requires PyTorch 2.8 or later, and the following packages.
+        The `ONNX Runtime <https://onnxruntime.ai/>`_ package is only required to run the exported file:
+
+        .. code-block:: bash
+
+            pip install onnx onnxscript onnxruntime
+
+    .. group-tab:: |_4| |jax| |_4|
+
+        This utility requires `jax2onnx <https://enpasos.github.io/jax2onnx/>`_ 0.22.0 or later
+        (which installs `ONNX Runtime <https://onnxruntime.ai/>`_, required to run the exported file, as well):
+
+        .. code-block:: bash
+
+            pip install "jax2onnx>=0.22.0"
+
+        .. warning::
+
+            jax2onnx requires Python 3.11 or later and restricts the supported JAX versions. Its installation may
+            replace the installed JAX version. If so, export the models (e.g. from a checkpoint) in a separate
+            Python environment.
 
 |
 
 Usage
-^^^^^
+-----
 
 .. tabs::
 
@@ -85,9 +104,54 @@ Usage
             :start-after: [start-export_model_to_onnx-rnn-torch]
             :end-before: [end-export_model_to_onnx-rnn-torch]
 
+    .. group-tab:: |_4| |jax| |_4|
+
+        .. literalinclude:: ../../snippets/utils_onnx.py
+            :language: python
+            :start-after: [start-export_model_to_onnx-jax]
+            :end-before: [end-export_model_to_onnx-jax]
+
+        Other models (e.g. critics):
+
+        .. literalinclude:: ../../snippets/utils_onnx.py
+            :language: python
+            :start-after: [start-export_model_to_onnx-critic-jax]
+            :end-before: [end-export_model_to_onnx-critic-jax]
+
+        Recurrent models:
+
+        .. literalinclude:: ../../snippets/utils_onnx.py
+            :language: python
+            :start-after: [start-export_model_to_onnx-rnn-jax]
+            :end-before: [end-export_model_to_onnx-rnn-jax]
+
 |
 
-API (PyTorch)
-^^^^^^^^^^^^^
+API
+---
+
+|
+
+PyTorch
+^^^^^^^
+
+.. automodule:: skrl.utils.onnx.torch
+.. autosummary::
+    :nosignatures:
+
+    export_model_to_onnx
 
 .. autofunction:: skrl.utils.onnx.torch.export_model_to_onnx
+
+|
+
+JAX
+^^^
+
+.. automodule:: skrl.utils.onnx.jax
+.. autosummary::
+    :nosignatures:
+
+    export_model_to_onnx
+
+.. autofunction:: skrl.utils.onnx.jax.export_model_to_onnx

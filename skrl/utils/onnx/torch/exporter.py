@@ -60,7 +60,8 @@ def export_model_to_onnx(
           If not specified, they are created according to the model's specification (if any).
 
         For any other key, tensors (whose first dimension must be the batch size) are inputs of the exported model,
-        while the remaining values, including containers of tensors, are constants (used as they are).
+        while the remaining values are constants (used as they are, except for the tensors inside dictionaries,
+        lists and tuples, which are moved to the export device).
         NumPy arrays (also inside the ``"rnn"`` list, but not inside other containers) are converted to tensors,
         preserving their data type, which must be the one expected by the model (typically ``float32``).
     :param observation_preprocessor: Observation preprocessor. If not specified, the observations are not preprocessed.
@@ -155,7 +156,7 @@ def export_model_to_onnx(
     # run a copy of the model (since it may have an internal state) to get, if any, the original error
     # rather than the PyTorch exporter's one
     with torch.random.fork_rng(devices=[exporter.device] if exporter.device.type == "cuda" else []), torch.no_grad():
-        _copy_module(exporter, device=exporter.device, shared=[constants])(example_inputs)
+        _copy_module(exporter, device=exporter.device, shared=[exporter._constants])(example_inputs)
 
     # save file
     path = pathlib.Path(path)
@@ -225,7 +226,7 @@ class _ModelExporter(torch.nn.Module):
 
         self.device = config.torch.parse_device(device)
         self._role = role
-        self._constants = constants
+        self._constants = _move_tensors(constants, device=self.device)
         self._stochastic_evaluation = stochastic_evaluation
 
         self._model = _copy_module(model, device=self.device)
@@ -381,6 +382,23 @@ class _ModelExporter(torch.nn.Module):
         if len(rnn_outputs) != len(rnn):
             raise ValueError(f"The model returned {len(rnn_outputs)} RNN states, but {len(rnn)} are expected")
         return (output, *rnn_outputs)
+
+
+def _move_tensors(value: Any, *, device: torch.device) -> Any:
+    """Detach the tensors inside (nested) dictionaries, lists and tuples, and move them to the given device.
+
+    :param value: Value to process. It is not modified.
+    :param device: Device to which the tensors will be moved.
+
+    :return: Value with its tensors detached and on the given device. Any other object is returned as it is.
+    """
+    if isinstance(value, torch.Tensor):
+        return value.detach().to(device)
+    if type(value) is dict:
+        return {k: _move_tensors(v, device=device) for k, v in value.items()}
+    if type(value) in (list, tuple):
+        return type(value)(_move_tensors(item, device=device) for item in value)
+    return value
 
 
 def _copy_module(

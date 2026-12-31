@@ -469,6 +469,20 @@ def test_custom_inputs(tmp_path):
     assert_close(run(session, inputs)[0], expected.detach())
 
 
+@pytest.mark.parametrize("device, export_device", [("cuda:0", "cpu"), ("cpu", "cuda:0")])
+def test_constants_on_other_device(tmp_path, device, export_device):
+    if not is_device_available("cuda:0", backend="torch"):
+        pytest.skip("Device cuda:0 not available")
+
+    scale = torch.tensor([2.0, 3.0], device=device)
+    model = create_model(
+        compute=lambda model, inputs: inputs["extra"]["scale"][0] * model.net(inputs["observations"]), device=device
+    )
+    observations = torch.randn((5, 4), device=device)
+    session = export(model, tmp_path, inputs={"extra": {"scale": (scale,)}}, device=export_device)
+    assert_close(run(session, {"observations": observations})[0], (scale * model.net(observations)).detach())
+
+
 def test_numpy_inputs(tmp_path):
     inputs = {
         "observations": np.zeros((2, 4), dtype=np.float32)[::-1],  # negative strides

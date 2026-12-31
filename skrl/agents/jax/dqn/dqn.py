@@ -191,7 +191,7 @@ class DQN(Agent):
             "states": self._state_preprocessor(states),
         }
 
-        if self.cfg.exploration_scheduler is None:
+        if not self.training or self.cfg.exploration_scheduler is None:
             q_values, outputs = self.q_network.act(inputs, role="q_network")
             actions = jnp.argmax(q_values, axis=1, keepdims=True)
             return actions, outputs

@@ -256,7 +256,7 @@ class SAC(Agent):
             "states": self._state_preprocessor(states),
         }
         # sample random actions
-        if timestep < self.cfg.random_timesteps:
+        if self.training and timestep < self.cfg.random_timesteps:
             return self.policy.random_act(inputs, role="policy")
 
         # sample stochastic actions

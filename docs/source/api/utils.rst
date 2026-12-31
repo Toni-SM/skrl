@@ -12,6 +12,7 @@ Utils and configurations
     TensorBoard SummaryWriter <utils/tensorboard>
     Distributed runs <utils/distributed>
     Memory and TensorBoard file post-processing <utils/postprocessing>
+    ONNX <utils/onnx>
     Hugging Face integration <utils/huggingface>
 
 A set of utilities and configurations for managing an RL setup is provided as part of the library.
@@ -65,6 +66,10 @@ A set of utilities and configurations for managing an RL setup is provided as pa
       - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\blacksquare`
+    * - :doc:`ONNX <utils/onnx>`
+      - .. centered:: :math:`\blacksquare`
+      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\square`
     * - :doc:`Hugging Face integration <utils/huggingface>`
       - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\blacksquare`

@@ -212,12 +212,64 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-minimum-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (exporter)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-utils-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-utils-exporter-coverage.html \
+          tests/utils/onnx/torch
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6
       with:
         name: torch-minimum-utils.html
         path: torch-minimum-utils-*.html
+        retention-days: 3
+
+  torch-minimum-exporter:
+    name: Minimum requirements (exporter)
+    runs-on: ubuntu-22.04
+    if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
+    steps:
+    # setup
+    - uses: actions/checkout@v6
+    - name: Delete Python cache
+      if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
+      run: |
+        rm -rf /opt/hostedtoolcache/Python
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.10'
+        check-latest: true
+    # install dependencies
+    - name: Install dependencies
+      run: |
+        python -m pip install --quiet --upgrade pip
+        python -m pip install --quiet numpy torch==2.8
+        python -m pip install --quiet -e .[torch]
+        python -m pip install --quiet -e .[tests]
+        python -m pip install --quiet onnx onnxruntime onnxscript
+        python -m pip list
+    # run tests
+    - name: Run tests (exporter)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-exporter-coverage.html \
+          tests/utils/onnx/torch
+    # report
+    - name: Save reports
+      uses: actions/upload-artifact@v6
+      with:
+        name: torch-minimum-exporter.html
+        path: torch-minimum-exporter-*.html
         retention-days: 3
 
   ############################################################
@@ -419,6 +471,16 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-latest-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (exporter)
+      run: |
+        python -m pip install --quiet onnx onnxruntime onnxscript
+        pytest \
+          --self-contained-html \
+          --html=torch-latest-utils-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-latest-utils-exporter-coverage.html \
+          tests/utils/onnx/torch
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6

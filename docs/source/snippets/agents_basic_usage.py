@@ -485,9 +485,11 @@ class Policy(GaussianMixin, Model):
         mean_actions = self.net(inputs["observations"])
 
         # perturb the mean actions by adding a randomized uniform sample
-        rpo_alpha = inputs["alpha"]
-        perturbation = torch.zeros_like(mean_actions).uniform_(-rpo_alpha, rpo_alpha)
-        mean_actions += perturbation
+        # (skipped if alpha is not specified, e.g. when exporting the policy)
+        rpo_alpha = inputs.get("alpha", 0.0)
+        if rpo_alpha:
+            perturbation = torch.zeros_like(mean_actions).uniform_(-rpo_alpha, rpo_alpha)
+            mean_actions += perturbation
 
         return mean_actions, {"log_std": self.log_std_parameter}
 
@@ -505,9 +507,11 @@ class Policy(GaussianMixin, Model):
         log_std = ...
 
         # perturb the mean actions by adding a randomized uniform sample
-        rpo_alpha = inputs["alpha"]
-        perturbation = jax.random.uniform(inputs["key"], mean_actions.shape, minval=-rpo_alpha, maxval=rpo_alpha)
-        mean_actions += perturbation
+        # (skipped if alpha is not specified)
+        if "alpha" in inputs:
+            rpo_alpha = inputs["alpha"]
+            perturbation = jax.random.uniform(inputs["key"], mean_actions.shape, minval=-rpo_alpha, maxval=rpo_alpha)
+            mean_actions += perturbation
 
         return mean_actions, {"log_std": log_std}
 
@@ -524,9 +528,11 @@ class Policy(GaussianMixin, Model):
         mean_actions = self.net(inputs["observations"])
 
         # perturb the mean actions by adding a randomized uniform sample
-        rpo_alpha = 0.5
-        perturbation = torch.zeros_like(mean_actions).uniform_(-rpo_alpha, rpo_alpha)
-        mean_actions += perturbation
+        # (alpha is not specified by the agent. Set it to 0 to skip the perturbation, e.g. when exporting the policy)
+        rpo_alpha = inputs.get("alpha", 0.5)
+        if rpo_alpha:
+            perturbation = torch.zeros_like(mean_actions).uniform_(-rpo_alpha, rpo_alpha)
+            mean_actions += perturbation
 
         return mean_actions, {"log_std": self.log_std_parameter}
 
@@ -544,7 +550,8 @@ class Policy(GaussianMixin, Model):
         log_std = ...
 
         # perturb the mean actions by adding a randomized uniform sample
-        rpo_alpha = 0.5
+        # (alpha is not specified by the agent)
+        rpo_alpha = inputs.get("alpha", 0.5)
         perturbation = jax.random.uniform(inputs["key"], mean_actions.shape, minval=-rpo_alpha, maxval=rpo_alpha)
         mean_actions += perturbation
 

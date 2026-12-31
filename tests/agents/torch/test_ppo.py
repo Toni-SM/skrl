@@ -9,6 +9,7 @@ import torch
 
 from skrl.agents.torch.ppo import PPO as Agent
 from skrl.agents.torch.ppo import PPO_CFG as AgentCfg
+from skrl.agents.torch.ppo import PPO_RNN
 from skrl.memories.torch import RandomMemory
 from skrl.resources.preprocessors.torch import RunningStandardScaler
 from skrl.resources.schedulers.torch import KLAdaptiveLR
@@ -261,3 +262,50 @@ def test_agent(
                 raise e
     else:
         trainer.train()
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda:0"])
+@pytest.mark.parametrize("separate", [True, False])
+def test_recurrent_state_reset(device: str, separate: bool) -> None:
+    """Reset only the environments that ended, including time-limit truncations."""
+    if not is_device_available(device, backend="torch"):
+        pytest.skip(f"Device {device} not available")
+
+    network = [{"name": "net", "input": "OBSERVATIONS", "layers": [5], "activations": "relu"}]
+    policy = deterministic_model(observation_space=2, action_space=1, device=device, network=network, output="ONE")
+    value = (
+        deterministic_model(observation_space=2, action_space=1, device=device, network=network, output="ONE")
+        if separate
+        else policy
+    )
+    agent = PPO_RNN(models={"policy": policy, "value": value}, device=device)
+    agent.init()
+    agent.training = False
+    agent._rnn = True
+    agent._rnn_final_states["policy"] = [torch.full((2, 3, 4), i, device=device) for i in (1.0, 2.0)]
+    agent._rnn_initial_states["value"] = [torch.full((1, 3, 5), 3.0, device=device)]
+
+    observations = torch.zeros((3, 2), device=device)
+    agent.record_transition(
+        observations=observations,
+        states=None,
+        actions=observations[:, :1],
+        rewards=observations[:, :1],
+        next_observations=observations,
+        next_states=None,
+        final_observations=observations,
+        final_states=None,
+        terminated=torch.tensor([[True], [False], [False]], device=device),
+        truncated=torch.tensor([[False], [False], [True]], device=device),
+        infos={},
+        timestep=0,
+        timesteps=1,
+    )
+
+    expected = torch.tensor([0.0, 1.0, 0.0], device=device).view(1, 3, 1)
+    for i, state in enumerate(agent._rnn_initial_states["policy"], start=1):
+        torch.testing.assert_close(state, (i * expected).expand(2, 3, 4))
+    if separate:
+        torch.testing.assert_close(agent._rnn_initial_states["value"][0], (3 * expected).expand(1, 3, 5))
+    else:
+        assert agent._rnn_initial_states["value"] is agent._rnn_initial_states["policy"]

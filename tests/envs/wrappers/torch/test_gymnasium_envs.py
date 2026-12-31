@@ -131,3 +131,30 @@ def test_vectorized_env(capsys: pytest.CaptureFixture, vectorization_mode: str):
             assert final_state is None
 
     env.close()
+
+
+@pytest.mark.parametrize("num_envs", [1, 2])
+def test_vectorized_composite_actions(num_envs: int) -> None:
+    class MoveEnv(gym.Env):
+        observation_space = gym.spaces.Discrete(1)
+        action_space = gym.spaces.Dict(
+            move=gym.spaces.Discrete(3),
+            speed=gym.spaces.Tuple((gym.spaces.Box(0, 1, (1,)), gym.spaces.Discrete(2))),
+        )
+
+        def reset(self, *, seed=None, options=None):
+            return 0, {}
+
+        def step(self, action):
+            assert self.action_space.contains(action)
+            speed, reverse = action["speed"]
+            return 0, float(action["move"] + speed[0] * (-1 if reverse else 1)), False, False, {}
+
+    env = wrap_env(gym.vector.SyncVectorEnv([MoveEnv] * num_envs), wrapper="gymnasium")
+    try:
+        env.reset()
+        actions = torch.tensor([[1, 0.25, 0], [2, 0.5, 1]])[:num_envs]
+        _, rewards, _, _, _ = env.step(actions)
+        assert rewards.flatten().tolist() == [1.25, 1.5][:num_envs]
+    finally:
+        env.close()

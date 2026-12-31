@@ -68,7 +68,7 @@ A set of utilities and configurations for managing an RL setup is provided as pa
       - .. centered:: :math:`\blacksquare`
     * - :doc:`ONNX <utils/onnx>`
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
     * - :doc:`Hugging Face integration <utils/huggingface>`
       - .. centered:: :math:`\blacksquare`

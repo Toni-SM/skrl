@@ -136,8 +136,18 @@ class DDPG(Agent):
             self.policy_learning_rate = self.cfg.learning_rate[0]
             self.critic_learning_rate = self.cfg.learning_rate[1]
             # - optimizers
-            self.policy_optimizer = Adam(self.policy.parameters(), lr=self.policy_learning_rate, device=self.device)
-            self.critic_optimizer = Adam(self.critic.parameters(), lr=self.critic_learning_rate, device=self.device)
+            self.policy_optimizer = Adam(
+                self.policy.parameters(),
+                lr=self.policy_learning_rate,
+                device=self.device,
+                max_norm=float(self.cfg.grad_norm_clip) if self.cfg.grad_norm_clip > 0 else None,
+            )
+            self.critic_optimizer = Adam(
+                self.critic.parameters(),
+                lr=self.critic_learning_rate,
+                device=self.device,
+                max_norm=float(self.cfg.grad_norm_clip) if self.cfg.grad_norm_clip > 0 else None,
+            )
             # self.checkpoint_modules["policy_optimizer"] = self.policy_optimizer
             # self.checkpoint_modules["critic_optimizer"] = self.critic_optimizer
             # - learning rate schedulers

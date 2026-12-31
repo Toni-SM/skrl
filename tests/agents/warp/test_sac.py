@@ -215,3 +215,10 @@ def test_agent(
     trainer = SequentialTrainer(cfg=cfg_trainer, env=env, agents=agent)
 
     trainer.train()
+
+
+@pytest.mark.parametrize("value", [0.0, -0.1])
+def test_learned_entropy_requires_positive_initial_value(value):
+    with pytest.raises(ValueError, match="initial_entropy_value"):
+        AgentCfg(learn_entropy=True, initial_entropy_value=value).expand()
+    AgentCfg(learn_entropy=False, initial_entropy_value=0.0).expand()

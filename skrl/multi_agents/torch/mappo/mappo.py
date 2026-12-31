@@ -137,10 +137,22 @@ class MAPPO(MultiAgent):
                     self.optimizers[uid] = torch.optim.Adam(
                         self.policies[uid].parameters(), lr=self.cfg.learning_rate[uid][0]
                     )
-                else:
+                elif self.cfg.learning_rate[uid][0] == self.cfg.learning_rate[uid][1]:
                     self.optimizers[uid] = torch.optim.Adam(
                         itertools.chain(self.policies[uid].parameters(), self.values[uid].parameters()),
                         lr=self.cfg.learning_rate[uid][0],
+                    )
+                else:
+                    # parameters shared by both models (if any) use the policy learning rate
+                    policy_parameters = set(self.policies[uid].parameters())
+                    self.optimizers[uid] = torch.optim.Adam(
+                        [
+                            {"params": self.policies[uid].parameters(), "lr": self.cfg.learning_rate[uid][0]},
+                            {
+                                "params": [p for p in self.values[uid].parameters() if p not in policy_parameters],
+                                "lr": self.cfg.learning_rate[uid][1],
+                            },
+                        ]
                     )
                 self.checkpoint_modules[uid]["optimizer"] = self.optimizers[uid]
                 # - learning rate schedulers

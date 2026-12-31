@@ -126,9 +126,21 @@ class RPO_RNN(Agent):
             # - optimizers
             if self.policy is self.value:
                 self.optimizer = torch.optim.Adam(self.policy.parameters(), lr=self.cfg.learning_rate[0])
-            else:
+            elif self.cfg.learning_rate[0] == self.cfg.learning_rate[1]:
                 self.optimizer = torch.optim.Adam(
                     itertools.chain(self.policy.parameters(), self.value.parameters()), lr=self.cfg.learning_rate[0]
+                )
+            else:
+                # parameters shared by both models (if any) use the policy learning rate
+                policy_parameters = set(self.policy.parameters())
+                self.optimizer = torch.optim.Adam(
+                    [
+                        {"params": self.policy.parameters(), "lr": self.cfg.learning_rate[0]},
+                        {
+                            "params": [p for p in self.value.parameters() if p not in policy_parameters],
+                            "lr": self.cfg.learning_rate[1],
+                        },
+                    ]
                 )
             self.checkpoint_modules["optimizer"] = self.optimizer
             # - learning rate schedulers

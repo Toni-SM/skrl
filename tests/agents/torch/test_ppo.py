@@ -32,7 +32,10 @@ from ...utilities import SingleAgentEnv, check_config_keys, get_test_mixed_preci
     mini_batches=st.integers(min_value=1, max_value=5),
     discount_factor=st.floats(min_value=0, max_value=1),
     gae_lambda=st.floats(min_value=0, max_value=1),
-    learning_rate=st.floats(min_value=1.0e-10, max_value=1),
+    learning_rate=st.one_of(
+        st.floats(min_value=1.0e-10, max_value=1),
+        st.tuples(st.floats(min_value=1.0e-10, max_value=1), st.floats(min_value=1.0e-10, max_value=1)),
+    ),
     learning_rate_scheduler=st.one_of(st.none(), st.just(KLAdaptiveLR), st.just(torch.optim.lr_scheduler.ConstantLR)),
     learning_rate_scheduler_kwargs_value=st.floats(min_value=0.1, max_value=1),
     observation_preprocessor=st.one_of(st.none(), st.just(RunningStandardScaler)),
@@ -239,6 +242,14 @@ def test_agent(
         action_space=env.action_space,
         device=env.device,
     )
+
+    # check learning rates
+    if separate and isinstance(learning_rate, tuple):
+        learning_rates = {
+            p: group.get("initial_lr", group["lr"]) for group in agent.optimizer.param_groups for p in group["params"]
+        }
+        assert all(learning_rates[p] == learning_rate[0] for p in models["policy"].parameters())
+        assert all(learning_rates[p] == learning_rate[1] for p in models["value"].parameters())
 
     # trainer
     cfg_trainer = {

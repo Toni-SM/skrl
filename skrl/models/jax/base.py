@@ -9,6 +9,7 @@ import flax
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.experimental import multihost_utils
 
 from skrl import config, logger
 from skrl.utils.framework.jax.ops import split_key
@@ -410,7 +411,7 @@ class Model(flax.linen.Module, ABC):
             ...     model.broadcast_parameters(rank=1)
         """
         is_source = jax.process_index() == rank
-        params = jax.experimental.multihost_utils.broadcast_one_to_all(self.state_dict.params, is_source=is_source)
+        params = multihost_utils.broadcast_one_to_all(self.state_dict.params, is_source=is_source)
         self.state_dict = self.state_dict.replace(params=params)
 
     def reduce_parameters(self, tree: Any) -> Any:

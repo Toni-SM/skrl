@@ -17,6 +17,7 @@ from skrl.multi_agents.jax import MultiAgent
 from skrl.resources.optimizers.jax import Adam
 from skrl.resources.schedulers.jax import KLAdaptiveLR
 from skrl.utils import ScopedTimer
+from skrl.utils.framework.jax.ops import mean_across_workers
 from skrl.utils.framework.jax.types import Device, Tensor
 
 from .mappo_cfg import MAPPO_CFG
@@ -512,7 +513,9 @@ class MAPPO(MultiAgent):
 
                 kl_divergences.append(kl_divergence.item())
 
-                # early stopping with KL divergence
+                # Agree on early stopping before any worker enters gradient reduction.
+                if self.cfg.kl_threshold[uid] and config.jax.is_distributed:
+                    kl_divergence = mean_across_workers(kl_divergence)
                 if self.cfg.kl_threshold[uid] and kl_divergence > self.cfg.kl_threshold[uid]:
                     break
 

@@ -23,6 +23,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+- Update and clip partially shared policy/value parameters once in PyTorch A2C, PPO, RPO and their recurrent variants,
+  preserving optimizer state when loading checkpoints with duplicate parameter references
 
 ### Removed
 - Remove the internal `_tensor_<name>` properties from memories. Use the `get_tensor_by_name` method instead

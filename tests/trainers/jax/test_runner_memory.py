@@ -33,7 +33,7 @@ def test_runner_memory_uses_effective_rollouts(memory_size, rollouts):
     cfg = {
         "seed": 17,
         "models": {
-            "separate": True,
+            "shared": {},
             "policy": {"class": "GaussianMixin", "clip_actions": True, "network": network, "output": "ACTIONS"},
             "value": {"class": "DeterministicMixin", "network": network, "output": "ONE"},
         },

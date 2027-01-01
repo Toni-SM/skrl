@@ -2,6 +2,33 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## [Unreleased]
+### Added
+- Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, HATRPO, MADDPG and MATD3 multi-agents in PyTorch
+- Add utility to export PyTorch and JAX models (and their preprocessors) as ONNX files
+- Add the `models.shared` field to the runners' configuration to define the relations between models:
+  roles that share the same model, and models shared by all the agents. Deprecate the `models.separate` field
+
+### Changed (breaking changes)
+- Add the `final` method to environment wrappers to get the observations and states with which the last transitions
+  ended (before the auto-reset of environments, if any). Trainers forward them to the agents' and multi-agents'
+  `record_transition` method through the new `final_observations` and `final_states` arguments
+- Drop support for PyTorch versions prior to 2.5.0 (the previous supported version was 1.11)
+  and remove the `verbose` argument from the `KLAdaptiveLR` scheduler, since it is deprecated in PyTorch
+- Drop support for JAX versions prior to 0.6.0 and Flax versions prior to 0.10.7
+  (the previous supported versions were 0.4.31 and 0.9.0, respectively)
+- Improve the performance of JAX memory sampling and writing, and of JAX models' soft parameter update.
+  Memories are updated in-place when adding samples: tensors obtained via `get_tensor_by_name` are only valid
+  until the next call to `add_samples`
+
+### Fixed
+- Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+
+### Removed
+- Remove the internal `_tensor_<name>` properties from memories. Use the `get_tensor_by_name` method instead
+- Remove the unused `tensors_view` attribute from JAX memories, which doubled their device memory usage.
+  Reshape the output of the `get_tensor_by_name` method instead
+
 ## [2.1.2] - 2026-11-14
 ### Changed
 - Annotate tensors/arrays and devices with per-framework `Tensor` and `Device` type aliases

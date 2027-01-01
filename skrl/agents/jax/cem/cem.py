@@ -10,7 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 import optax
 
-from skrl import logger
+from skrl import config, logger
 from skrl.agents.jax import Agent
 from skrl.memories.jax import Memory
 from skrl.models.jax import Model
@@ -165,11 +165,13 @@ class CEM(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -184,6 +186,10 @@ class CEM(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -197,6 +203,8 @@ class CEM(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -310,10 +318,11 @@ class CEM(Agent):
         )
 
         # compute policy loss
+        # (provide a new PRNG key since the one generated within a compiled function is constant)
         grad, policy_loss = _update_policy(
             self.policy.act,
             self.policy.state_dict,
-            {"observations": elite_observations, "states": elite_states},
+            {"observations": elite_observations, "states": elite_states, "key": config.jax.generate_key()},
             elite_actions,
             self.action_space.n,
         )

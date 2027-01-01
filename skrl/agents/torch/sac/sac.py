@@ -6,7 +6,6 @@ from typing import Any
 
 import itertools
 import gymnasium
-from packaging import version
 
 import numpy as np
 import torch
@@ -86,10 +85,7 @@ class SAC(Agent):
 
         # set up automatic mixed precision
         self._device_type = torch.device(self.device).type
-        if version.parse(torch.__version__) >= version.parse("2.4"):
-            self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
-        else:
-            self.scaler = torch.cuda.amp.GradScaler(enabled=self.cfg.mixed_precision)
+        self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
 
         # entropy
         self._entropy_coefficient = self.cfg.initial_entropy_value
@@ -216,11 +212,13 @@ class SAC(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -235,6 +233,10 @@ class SAC(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -248,6 +250,8 @@ class SAC(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,

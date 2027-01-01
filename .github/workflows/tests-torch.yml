@@ -46,13 +46,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -60,7 +60,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list
@@ -94,7 +94,7 @@ jobs:
           tests/trainers/torch
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: torch-minimum-components.html
         path: torch-minimum-components-*.html
@@ -106,13 +106,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -120,7 +120,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list
@@ -156,13 +156,13 @@ jobs:
     if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: '3.10'
         check-latest: true
@@ -170,7 +170,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --quiet --upgrade pip
-        python -m pip install --quiet "numpy<2.0" torch==1.11
+        python -m pip install --quiet "numpy<2.0" torch==2.5.0
         python -m pip install --quiet -e .[torch]
         python -m pip install --quiet -e .[tests]
         python -m pip list
@@ -212,12 +212,73 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-minimum-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-utils-runner-coverage.html \
+          tests/utils/runner/torch
+    - name: Run tests (exporter)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-utils-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-utils-exporter-coverage.html \
+          tests/utils/onnx/torch
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: torch-minimum-utils.html
         path: torch-minimum-utils-*.html
+        retention-days: 3
+
+  torch-minimum-exporter:
+    name: Minimum requirements (exporter)
+    runs-on: ubuntu-22.04
+    if: github.event.pull_request.draft == false && github.event_name != 'workflow_dispatch'
+    steps:
+    # setup
+    - uses: actions/checkout@v6
+    - name: Delete Python cache
+      if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
+      run: |
+        rm -rf /opt/hostedtoolcache/Python
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.10'
+        check-latest: true
+    # install dependencies
+    - name: Install dependencies
+      run: |
+        python -m pip install --quiet --upgrade pip
+        python -m pip install --quiet numpy torch==2.8
+        python -m pip install --quiet -e .[torch]
+        python -m pip install --quiet -e .[tests]
+        python -m pip install --quiet onnx onnxruntime onnxscript
+        python -m pip list
+    # run tests
+    - name: Run tests (exporter)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-exporter-coverage.html \
+          tests/utils/onnx/torch
+    # report
+    - name: Save reports
+      uses: actions/upload-artifact@v6
+      with:
+        name: torch-minimum-exporter.html
+        path: torch-minimum-exporter-*.html
         retention-days: 3
 
   ############################################################
@@ -234,13 +295,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -282,7 +343,7 @@ jobs:
           tests/trainers/torch
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: torch-latest-components_${{ matrix.os }}
         path: torch-latest-components-*.html
@@ -298,13 +359,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -344,10 +405,12 @@ jobs:
         pytest tests/envs/wrappers/torch/test_mani_skill_envs.py
     - name: Run tests (Playground)
       # MuJoCo Playground >= 1.0.0 requires Python >= 3.12 (not tested with the minimum requirements)
+      # Note: MuJoCo Playground pins some dependencies (e.g.: warp-lang, torch) which may be downgraded
+      # MuJoCo (Warp) < 4.1: reaf-sim (<= 1.1.0) accesses 'site_xmat' (removed in MuJoCo Warp 4.1.0)
       # MuJoCo Playground is not supported on Windows (it imports the POSIX-only 'fcntl' module)
       if: runner.os != 'Windows'
       run: |
-        python -m pip install --quiet git+https://github.com/google-deepmind/mujoco_playground.git
+        python -m pip install --quiet "playground>=1.0.0" "mujoco<4.1" "mujoco-warp<4.1"
         python -m pip list
         pytest tests/envs/wrappers/torch/test_playground_envs.py
 
@@ -361,13 +424,13 @@ jobs:
     if: github.event.pull_request.draft == false
     steps:
     # setup
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v6
     - name: Delete Python cache
       if: env.DELETE_HOSTED_TOOL_PYTHON_CACHE == '1'
       run: |
         rm -rf /opt/hostedtoolcache/Python
     - name: Set up Python
-      uses: actions/setup-python@v5
+      uses: actions/setup-python@v6
       with:
         python-version: 3.13
         check-latest: true
@@ -417,9 +480,28 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-latest-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-latest-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-latest-utils-runner-coverage.html \
+          tests/utils/runner/torch
+    - name: Run tests (exporter)
+      run: |
+        python -m pip install --quiet onnx onnxruntime onnxscript
+        pytest \
+          --self-contained-html \
+          --html=torch-latest-utils-exporter-pytest.html \
+          --cov=skrl/utils/onnx/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-latest-utils-exporter-coverage.html \
+          tests/utils/onnx/torch
     # report
     - name: Save reports
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: torch-latest-utils_${{ matrix.os }}
         path: torch-latest-utils-*.html

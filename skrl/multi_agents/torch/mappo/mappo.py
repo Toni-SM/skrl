@@ -5,7 +5,6 @@ from typing import Any
 
 import itertools
 import gymnasium
-from packaging import version
 
 import torch
 import torch.nn as nn
@@ -126,10 +125,7 @@ class MAPPO(MultiAgent):
 
         # set up automatic mixed precision
         self._device_type = torch.device(self.device).type
-        if version.parse(torch.__version__) >= version.parse("2.4"):
-            self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
-        else:
-            self.scaler = torch.cuda.amp.GradScaler(enabled=self.cfg.mixed_precision)
+        self.scaler = torch.amp.GradScaler(device=self._device_type, enabled=self.cfg.mixed_precision)
 
         # set up optimizer and learning rate scheduler
         self.optimizers = {}
@@ -267,7 +263,9 @@ class MAPPO(MultiAgent):
         actions: dict[str, Tensor],
         rewards: dict[str, Tensor],
         next_observations: dict[str, Tensor],
-        next_states: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
         terminated: dict[str, Tensor],
         truncated: dict[str, Tensor],
         infos: dict[str, Any],
@@ -282,6 +280,10 @@ class MAPPO(MultiAgent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -295,6 +297,8 @@ class MAPPO(MultiAgent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -315,13 +319,14 @@ class MAPPO(MultiAgent):
                 if self.cfg.time_limit_bootstrap[uid] and truncated[uid].any():
                     with torch.no_grad():
                         inputs = {
-                            "observations": self._observation_preprocessor[uid](next_observations[uid]),
-                            "states": self._state_preprocessor[uid](next_states[uid]),
+                            "observations": self._observation_preprocessor[uid](final_observations[uid]),
+                            "states": self._state_preprocessor[uid](final_states[uid]),
                         }
                         next_values, _ = self.values[uid].act(inputs, role="value")
                         next_values = self._value_preprocessor[uid](next_values, inverse=True)
 
-                    rewards[uid] += self.cfg.discount_factor[uid] * next_values * truncated[uid]
+                    # (out-of-place operation, since the agents may share the same reward tensor)
+                    rewards[uid] = rewards[uid] + self.cfg.discount_factor[uid] * next_values * truncated[uid]
 
                 # storage transition in memory
                 self.memories[uid].add_samples(
@@ -464,7 +469,11 @@ class MAPPO(MultiAgent):
                             min=-self.cfg.value_clip[uid],
                             max=self.cfg.value_clip[uid],
                         )
-                    value_loss = self.cfg.value_loss_scale[uid] * F.mse_loss(sampled_returns, predicted_values)
+                    value_loss = self.cfg.value_loss_scale[uid] * (
+                        F.huber_loss(predicted_values, sampled_returns, delta=self.cfg.huber_delta[uid])
+                        if self.cfg.value_loss_type[uid] == "huber"
+                        else F.mse_loss(sampled_returns, predicted_values)
+                    )
 
                 # optimization step
                 self.optimizers[uid].zero_grad()

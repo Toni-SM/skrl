@@ -4,7 +4,6 @@ from typing import Any
 
 from abc import ABC, abstractmethod
 import gymnasium
-from packaging import version
 
 import torch
 
@@ -319,10 +318,7 @@ class Model(torch.nn.Module, ABC):
             >>> model = Model(device="cuda:1")
             >>> model.load("model.pt")
         """
-        if version.parse(torch.__version__) >= version.parse("1.13"):
-            state_dict = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
-        else:
-            state_dict = torch.load(path, map_location=self.device)
+        state_dict = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
         self.load_state_dict(state_dict)
         self.eval()
 

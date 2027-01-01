@@ -393,11 +393,13 @@ class TRPO_RNN(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -412,6 +414,10 @@ class TRPO_RNN(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -425,6 +431,8 @@ class TRPO_RNN(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -644,7 +652,6 @@ class TRPO_RNN(Agent):
             new_params = params + alpha * full_step
             vector_to_parameters(new_params, self.policy.parameters())
 
-            expected_improvement *= alpha
             kl = kl_divergence(
                 policy_1=self.backup_policy,
                 policy_2=self.policy,
@@ -662,7 +669,8 @@ class TRPO_RNN(Agent):
                 advantages=sampled_advantages,
             )
 
-            if kl < self.cfg.max_kl_divergence and (loss - policy_loss) / expected_improvement > self.cfg.accept_ratio:
+            improvement_ratio = (loss - policy_loss) / (alpha * expected_improvement)
+            if kl < self.cfg.max_kl_divergence and improvement_ratio > self.cfg.accept_ratio:
                 restore_policy_flag = False
                 break
 

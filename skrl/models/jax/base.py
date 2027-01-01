@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 
 from skrl import config, logger
+from skrl.utils.framework.jax.ops import split_key
 from skrl.utils.framework.jax.types import Device, Tensor
 from skrl.utils.spaces.jax import compute_space_size, flatten_tensorized_space, sample_space
 
@@ -27,6 +28,14 @@ def _unvectorize_leaves(leaves: list[Tensor], vector: Tensor) -> list[Tensor]:
         leaves[i] = leaves[i].at[:].set(vector.at[0, offset : offset + leaf.size].get().reshape(leaf.shape))
         offset += leaf.size
     return leaves
+
+
+@jax.jit
+def _soft_update(params: Any, model_params: Any, polyak: float) -> Any:
+    # HACK: Does it make sense to use https://optax.readthedocs.io/en/latest/api/apply_updates.html#optax.incremental_update
+    return jax.tree_util.tree_map(
+        lambda leaf, model_leaf: polyak * model_leaf + (1 - polyak) * leaf, params, model_params
+    )
 
 
 class StateDict(flax.struct.PyTreeNode):
@@ -79,6 +88,18 @@ class Model(flax.linen.Module, ABC):
         self.parent = parent
         self.name = name
 
+    def _get_keys(self, inputs: dict[str, Any], num: int) -> tuple[Tensor, ...]:
+        """Get independent PRNG keys derived from the given key (``"key"`` input) or, if not provided, a new key.
+
+        :param inputs: Model inputs.
+        :param num: Number of keys.
+
+        :return: PRNG keys.
+        """
+        key = inputs["key"] if "key" in inputs else config.jax.generate_key()
+        with jax.default_device(self.device):
+            return split_key(key, num)
+
     def init_state_dict(
         self,
         inputs: dict[str, Any] = {},
@@ -95,8 +116,10 @@ class Model(flax.linen.Module, ABC):
             - ``"taken_actions"``: actions taken by the policy for the given observations/states.
 
             If not specified, ``inputs`` will have random samples from the observation, state and action spaces.
+            The ``"key"`` input (PRNG key) will be added if it is not provided.
         :param role: Role played by the model.
-        :param key: Pseudo-random number generator (PRNG) key. If not provided, ``config.jax.key`` will be used.
+        :param key: Pseudo-random number generator (PRNG) key. If not provided, a new key
+            (``config.jax.generate_key()``) will be used.
         """
         if not inputs:
             inputs = {
@@ -111,7 +134,9 @@ class Model(flax.linen.Module, ABC):
                 ),
             }
         if key is None:
-            key = config.jax.key
+            key = config.jax.generate_key()
+        # provide a PRNG key to the models that generate random numbers (without modifying the given inputs)
+        inputs = {"key": key, **inputs}
         # init internal state dict
         with jax.default_device(self.device):
             self.state_dict = StateDict.create(apply_fn=self.apply, params=self.init(key, inputs, role))
@@ -166,7 +191,10 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map(lambda param: method(config.jax.key, param.shape), self.state_dict.params)
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map(
+                lambda param: method(config.jax.generate_key(), param.shape), self.state_dict.params
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def init_weights(self, method_name: str = "normal", *args, **kwargs) -> None:
@@ -191,10 +219,13 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map_with_path(
-            lambda path, param: method(config.jax.key, param.shape) if path[-1].key == "kernel" else param,
-            self.state_dict.params,
-        )
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map_with_path(
+                lambda path, param: (
+                    method(config.jax.generate_key(), param.shape) if path[-1].key == "kernel" else param
+                ),
+                self.state_dict.params,
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def init_biases(self, method_name: str = "constant_", *args, **kwargs) -> None:
@@ -219,10 +250,11 @@ class Model(flax.linen.Module, ABC):
             method = eval(f"flax.linen.initializers.{method_name}")
         else:
             method = eval(f"flax.linen.initializers.{method_name}(*args, **kwargs)")
-        params = jax.tree_util.tree_map_with_path(
-            lambda path, param: method(config.jax.key, param.shape) if path[-1].key == "bias" else param,
-            self.state_dict.params,
-        )
+        with jax.default_device(self.device):
+            params = jax.tree_util.tree_map_with_path(
+                lambda path, param: method(config.jax.generate_key(), param.shape) if path[-1].key == "bias" else param,
+                self.state_dict.params,
+            )
         self.state_dict = self.state_dict.replace(params=params)
 
     def get_specification(self) -> dict[str, Any]:
@@ -361,12 +393,7 @@ class Model(flax.linen.Module, ABC):
             self.state_dict = self.state_dict.replace(params=model.state_dict.params)
         # soft update
         else:
-            # HACK: Does it make sense to use https://optax.readthedocs.io/en/latest/api/apply_updates.html#optax.incremental_update
-            params = jax.tree_util.tree_map(
-                lambda params, model_params: polyak * model_params + (1 - polyak) * params,
-                self.state_dict.params,
-                model.state_dict.params,
-            )
+            params = _soft_update(self.state_dict.params, model.state_dict.params, polyak)
             self.state_dict = self.state_dict.replace(params=params)
 
     def broadcast_parameters(self, *, rank: int = 0) -> None:

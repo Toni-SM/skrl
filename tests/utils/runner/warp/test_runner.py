@@ -68,7 +68,9 @@ def _get_cfg(tmp_path):
     }
 
 
-@pytest.mark.parametrize("definition", [{}, {"shared": None}, {"shared": {}}, {"separate": True}])
+@pytest.mark.parametrize(
+    "definition", [{}, {"shared": {}}, {"shared": {"roles": [], "agents": []}}, {"separate": True}]
+)
 def test_non_shared(tmp_path, definition):
     cfg = _get_cfg(tmp_path)
     cfg["models"].update(definition)
@@ -135,6 +137,8 @@ def test_centralized_critic_models(algorithm, mode):
         (True, "must be a mapping"),
         ({"unknown": []}, "unknown"),
         ({"agents": "value"}, "must be a list"),
+        ({"agents": False}, "must be a list"),
+        ({"roles": False}, "must be a list"),
         ({"agents": ["critic"]}, "critic"),
         ({"roles": ["policy", "value"]}, "must be a list"),
         ({"roles": [["policy"]]}, "exactly two"),

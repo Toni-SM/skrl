@@ -194,14 +194,6 @@ def test_multi_agent_per_agent_kwargs(tmp_path):
         assert runner.agent.cfg.value_preprocessor_kwargs[uid] == {"epsilon": epsilon, "size": 1, "device": env.device}
 
 
-def test_multi_agent_null_kwargs(tmp_path):
-    env = _get_env()
-    cfg = _get_cfg("happo", tmp_path)
-    cfg["agent"]["state_preprocessor_kwargs"] = {uid: None for uid in env.possible_agents}
-    kwargs = Runner(env, cfg).agent.cfg.state_preprocessor_kwargs
-    assert kwargs == {uid: {"size": env.state_space(uid), "device": env.device} for uid in env.possible_agents}
-
-
 def test_had3qn_requires_shared_critic(tmp_path):
     with pytest.raises(ValueError, match="requires a critic shared by all the agents"):
         Runner(_get_env(discrete=True), _get_cfg("had3qn", tmp_path))
@@ -275,7 +267,9 @@ def test_shared_roles_order(roles, group, expected):
     assert Runner._parse_shared_models(shared={"roles": [group]}, roles=roles) == ([expected], [])
 
 
-@pytest.mark.parametrize("definition", [{}, {"shared": None}, {"shared": {}}, {"separate": True}])
+@pytest.mark.parametrize(
+    "definition", [{}, {"shared": {}}, {"shared": {"roles": [], "agents": []}}, {"separate": True}]
+)
 def test_non_shared(tmp_path, definition):
     cfg = _get_cfg("mappo", tmp_path)
     cfg["models"].update(definition)
@@ -321,6 +315,13 @@ def test_verbose(capsys, tmp_path, shared):
     assert "def compute(" in output
 
 
+def test_missing_models(tmp_path):
+    cfg = _get_cfg("mappo", tmp_path)
+    del cfg["models"]
+    with pytest.raises(ValueError, match="'models' field is not defined"):
+        Runner(_get_env(), cfg)
+
+
 def test_missing_model_class(tmp_path):
     cfg = _get_cfg("mappo", tmp_path)
     del cfg["models"]["value"]["class"]
@@ -349,6 +350,8 @@ def test_separate_with_unsupported_number_of_roles(tmp_path):
         (True, "must be a mapping"),
         ({"unknown": []}, "unknown"),
         ({"agents": "value"}, "must be a list"),
+        ({"agents": False}, "must be a list"),
+        ({"roles": False}, "must be a list"),
         ({"agents": ["critic"]}, "critic"),
         ({"roles": ["policy", "value"]}, "must be a list"),
         ({"roles": [["policy", "critic"]]}, "critic"),

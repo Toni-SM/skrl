@@ -77,7 +77,6 @@ def _get_cfg(algorithm, tmp_path, *, preprocessor_kwargs):
     "preprocessor_kwargs, expected_kwargs",
     [
         (None, {"agent_0": {}, "agent_1": {}}),
-        ({"agent_0": None, "agent_1": None}, {"agent_0": {}, "agent_1": {}}),
         ({"epsilon": 1.0e-5}, {"agent_0": {"epsilon": 1.0e-5}, "agent_1": {"epsilon": 1.0e-5}}),
         (
             {"agent_0": {"epsilon": 1.0e-3}, "agent_1": {"epsilon": 1.0e-4}},
@@ -102,7 +101,9 @@ def test_multi_agent_preprocessor_kwargs(tmp_path, algorithm, preprocessor_kwarg
     runner.run("train")
 
 
-@pytest.mark.parametrize("definition", [{}, {"shared": None}, {"shared": {}}, {"separate": True}])
+@pytest.mark.parametrize(
+    "definition", [{}, {"shared": {}}, {"shared": {"roles": [], "agents": []}}, {"separate": True}]
+)
 def test_non_shared(tmp_path, definition):
     cfg = _get_cfg("mappo", tmp_path, preprocessor_kwargs=None)
     cfg["models"].update(definition)
@@ -198,6 +199,8 @@ def test_centralized_critic_models(algorithm, mode):
         (True, "must be a mapping"),
         ({"unknown": []}, "unknown"),
         ({"agents": "value"}, "must be a list"),
+        ({"agents": False}, "must be a list"),
+        ({"roles": False}, "must be a list"),
         ({"agents": ["critic"]}, "critic"),
         ({"roles": ["policy", "value"]}, "must be a list"),
         ({"roles": [["policy"]]}, "exactly two"),

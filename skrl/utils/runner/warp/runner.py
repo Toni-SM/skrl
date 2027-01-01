@@ -138,7 +138,7 @@ class Runner:
                     )
                     del cfg["agent"][name]
         # replace `models.separate` by `models.shared`
-        models_cfg = cfg.get("models") or {}
+        models_cfg = cfg.get("models", {})
         if "separate" in models_cfg:
             if "shared" in models_cfg:
                 raise ValueError(
@@ -166,8 +166,6 @@ class Runner:
 
         :raises ValueError: If the relations between models are not valid.
         """
-        if shared is None:
-            shared = {}
         if not isinstance(shared, dict):
             raise ValueError(
                 f"The 'models.shared' field must be a mapping with keys 'roles' and/or 'agents' ({shared})"
@@ -178,12 +176,12 @@ class Runner:
                 f"The 'models.shared' field has unknown keys ({unknown_keys}). Use 'roles' and/or 'agents'"
             )
         # roles that share the same instance (within each agent)
-        groups = shared.get("roles") or []
+        groups = shared.get("roles", [])
         if not isinstance(groups, (list, tuple)) or not all(isinstance(group, (list, tuple)) for group in groups):
             raise ValueError(f"The 'models.shared.roles' field must be a list of groups (lists) of roles ({groups})")
         grouped_roles = [role for group in groups for role in group]
         # roles whose instance is shared by all the agents
-        agents_roles = shared.get("agents") or []
+        agents_roles = shared.get("agents", [])
         if not isinstance(agents_roles, (list, tuple)):
             raise ValueError(f"The 'models.shared.agents' field must be a list of roles ({agents_roles})")
         # check roles
@@ -327,7 +325,7 @@ class Runner:
         if not models_cfg:
             raise ValueError("The 'models' field is not defined in the specified configuration")
         # get relations between models and remove 'shared' key
-        shared = models_cfg.pop("shared", None)
+        shared = models_cfg.pop("shared", {})
         groups, agents_roles = self._parse_shared_models(shared=shared, roles=list(models_cfg))
         for group in groups:
             if len({role in centralized_roles for role in group}) > 1:
@@ -528,7 +526,7 @@ class Runner:
                     "smooth_regularization_noise_kwargs": {"device": device},
                 }.items():
                     if name in agent_cfg:
-                        agent_cfg[name][agent_id] = {**(agent_cfg[name][agent_id] or {}), **kwargs}
+                        agent_cfg[name][agent_id].update(kwargs)
             agent_kwargs = {
                 "models": models,
                 "memories": memories,

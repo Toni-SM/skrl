@@ -131,6 +131,14 @@ Usage
                     :start-after: [start-matd3-torch]
                     :end-before: [end-matd3-torch]
 
+            .. group-tab:: |_4| |jax| |_4|
+
+                .. literalinclude:: ../../snippets/multi_agents_basic_usage.py
+                    :language: python
+                    :emphasize-lines: 2
+                    :start-after: [start-matd3-jax]
+                    :end-before: [end-matd3-jax]
+
 |
 
 Configuration and hyperparameters
@@ -145,7 +153,7 @@ Configuration and hyperparameters
       - .. centered:: |_4| |warp| |_4|
     * - ``MATD3_CFG``
       - :py:class:`~skrl.multi_agents.torch.matd3.MATD3_CFG`
-      -
+      - :py:class:`~skrl.multi_agents.jax.matd3.MATD3_CFG`
       -
 
 .. note::
@@ -240,7 +248,8 @@ under the argument :literal:`models`.
 The critics (and target critics) are centralized: they take the joint action of all the agents (the agents' actions
 concatenated in the order of the possible agents) as :literal:`inputs["taken_actions"]`, and the environment state as
 :literal:`inputs["states"]`. Therefore, they must be built with the joint action space of all the agents, which is
-computed from the agents' action spaces by :py:func:`~skrl.utils.spaces.torch.compute_joint_space`, e.g.:
+computed from the agents' action spaces by :py:func:`~skrl.utils.spaces.torch.compute_joint_space`
+(or :py:func:`~skrl.utils.spaces.jax.compute_joint_space` for JAX), e.g.:
 
 .. code-block:: python
 
@@ -295,7 +304,7 @@ Support for advanced features is described in the following table:
     * - Shared model
       - Critics shared by all the agents
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
     * - RNN support
       - \-
@@ -310,7 +319,7 @@ Support for advanced features is described in the following table:
     * - Distributed
       - Single Program Multi Data (SPMD) multi-GPU
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
 
 |
@@ -337,6 +346,30 @@ PyTorch
     :members:
 
 .. autoclass:: skrl.multi_agents.torch.matd3.MATD3
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+|
+
+JAX
+^^^
+
+.. automodule:: skrl.multi_agents.jax.matd3
+.. autosummary::
+    :nosignatures:
+
+    MATD3_CFG
+    MATD3
+
+.. autoclass:: skrl.multi_agents.jax.matd3.MATD3_CFG
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+.. autoclass:: skrl.multi_agents.jax.matd3.MATD3
     :undoc-members:
     :show-inheritance:
     :inherited-members:

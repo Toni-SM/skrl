@@ -150,6 +150,14 @@ Usage
                     :start-after: [start-happo-torch]
                     :end-before: [end-happo-torch]
 
+            .. group-tab:: |_4| |jax| |_4|
+
+                .. literalinclude:: ../../snippets/multi_agents_basic_usage.py
+                    :language: python
+                    :emphasize-lines: 2
+                    :start-after: [start-happo-jax]
+                    :end-before: [end-happo-jax]
+
 |
 
 Configuration and hyperparameters
@@ -164,7 +172,7 @@ Configuration and hyperparameters
       - .. centered:: |_4| |warp| |_4|
     * - ``HAPPO_CFG``
       - :py:class:`~skrl.multi_agents.torch.happo.HAPPO_CFG`
-      -
+      - :py:class:`~skrl.multi_agents.jax.happo.HAPPO_CFG`
       -
 
 |
@@ -265,7 +273,7 @@ Support for advanced features is described in the following table:
     * - Shared model
       - Value shared by all the agents
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
     * - RNN support
       - \-
@@ -280,7 +288,7 @@ Support for advanced features is described in the following table:
     * - Distributed
       - Single Program Multi Data (SPMD) multi-GPU
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
 
 |
@@ -307,6 +315,30 @@ PyTorch
     :members:
 
 .. autoclass:: skrl.multi_agents.torch.happo.HAPPO
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+|
+
+JAX
+^^^
+
+.. automodule:: skrl.multi_agents.jax.happo
+.. autosummary::
+    :nosignatures:
+
+    HAPPO_CFG
+    HAPPO
+
+.. autoclass:: skrl.multi_agents.jax.happo.HAPPO_CFG
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+.. autoclass:: skrl.multi_agents.jax.happo.HAPPO
     :undoc-members:
     :show-inheritance:
     :inherited-members:

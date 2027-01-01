@@ -4,7 +4,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 ### Added
-- Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, HATRPO, MADDPG and MATD3 multi-agents in PyTorch
+- Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, MADDPG and MATD3 multi-agents in PyTorch and JAX,
+  and HATRPO multi-agent in PyTorch
 - Add utility to export PyTorch and JAX models (and their preprocessors) as ONNX files
 
 ### Changed (breaking changes)
@@ -18,9 +19,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Improve the performance of JAX memory sampling and writing, and of JAX models' soft parameter update.
   Memories are updated in-place when adding samples: tensors obtained via `get_tensor_by_name` are only valid
   until the next call to `add_samples`
+- Add the entropy of the distribution to the outputs of the JAX categorical and multi-categorical models
+  and change the argument of the `get_entropy` from `stddev` to `outputs`
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+- Fix NaN entropy loss in JAX agents and multi-agents when using categorical or multi-categorical models
 
 ### Removed
 - Remove the internal `_tensor_<name>` properties from memories. Use the `get_tensor_by_name` method instead

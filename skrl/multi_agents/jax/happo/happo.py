@@ -82,11 +82,10 @@ def _update_policy(
         surrogate_clipped = sampled_advantages * jnp.clip(ratio, 1.0 - ratio_clip, 1.0 + ratio_clip)
         policy_loss = -(sampled_factor * jnp.minimum(surrogate, surrogate_clipped)).mean()
 
-        # compute entropy loss (discrete distributions, without standard deviation, output their entropy)
+        # compute entropy loss
         entropy_loss = 0
         if entropy_loss_scale:
-            entropy = outputs["entropy"] if "entropy" in outputs else get_entropy(outputs["stddev"], role="policy")
-            entropy_loss = -entropy_loss_scale * entropy.mean()
+            entropy_loss = -entropy_loss_scale * get_entropy(outputs, role="policy").mean()
 
         return policy_loss + entropy_loss, (policy_loss, entropy_loss, kl_divergence, outputs["stddev"])
 

@@ -168,12 +168,12 @@ class GaussianMixin:
 
         return actions, outputs
 
-    def get_entropy(self, stddev: Tensor, *, role: str = "") -> Tensor:
+    def get_entropy(self, outputs: dict[str, Any], *, role: str = "") -> Tensor:
         """Compute and return the entropy of the model.
 
-        :param stddev: Model standard deviation.
+        :param outputs: Extra output values (dictionary) returned by the :py:meth:`act` method.
         :param role: Role played by the model.
 
         :return: Entropy of the model.
         """
-        return _entropy(stddev)
+        return _entropy(outputs["stddev"])

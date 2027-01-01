@@ -3,6 +3,8 @@ import pytest
 import yaml
 from gymnasium import spaces
 
+import numpy as np
+
 from skrl.utils.model_instantiators.jax import (
     categorical_model,
     deterministic_model,
@@ -115,7 +117,7 @@ def test_categorical_model(capsys, device):
             output = model.act(_sample_inputs(token, input_space, device))
             assert len(output) == 2
             assert output[0].shape == (10, 1)
-            entropy = model.get_entropy(output[1]["stddev"])
+            entropy = model.get_entropy(output[1])
             assert entropy.shape == (10, 1)
 
 
@@ -142,7 +144,7 @@ def test_multicategorical_model(capsys, device):
             output = model.act(_sample_inputs(token, input_space, device))
             assert len(output) == 2
             assert output[0].shape == (10, 2)
-            entropy = model.get_entropy(output[1]["stddev"])
+            entropy = model.get_entropy(output[1])
             assert entropy.shape == (10, 1)
 
 
@@ -199,8 +201,10 @@ def test_gaussian_model(capsys, device):
             output = model.act(_sample_inputs(token, input_space, device))
             assert len(output) == 2
             assert output[0].shape == (10, 2)
-            entropy = model.get_entropy(output[1]["stddev"])
+            entropy = model.get_entropy(output[1])
             assert entropy.shape == (1,)  # TODO: should be (10, 1)
+            # unit standard deviation (initial_log_std=0)
+            np.testing.assert_allclose(entropy, np.log(2 * np.pi * np.e), rtol=1e-5)
 
 
 @pytest.mark.parametrize("factory", ["categorical", "multicategorical", "deterministic", "gaussian"])

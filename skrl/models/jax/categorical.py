@@ -31,7 +31,7 @@ def _categorical(net_output, unnormalized_log_prob, taken_actions, key):
     taken_actions = actions if taken_actions is None else taken_actions.astype(jnp.int32).reshape(-1)
     log_prob = jax.nn.log_softmax(logits)[jnp.arange(taken_actions.shape[0]), taken_actions]
 
-    return actions.reshape(-1, 1), log_prob.reshape(-1, 1)
+    return actions.reshape(-1, 1), log_prob.reshape(-1, 1), _entropy(logits)
 
 
 @jax.jit
@@ -77,6 +77,7 @@ class CategoricalMixin:
 
             - ``"log_prob"``: log of the probability density function.
             - ``"net_output"``: network output.
+            - ``"entropy"``: entropy of the distribution.
         """
         # use independent PRNG keys for the network and for sampling the actions (without modifying the given inputs)
         network_key, sampling_key = self._get_keys(inputs, 2)
@@ -85,22 +86,23 @@ class CategoricalMixin:
         # map from observations/states to normalized probabilities or unnormalized log probabilities
         net_output, outputs = self.apply(self.state_dict.params if params is None else params, inputs, role)
 
-        actions, log_prob = _categorical(
+        actions, log_prob, entropy = _categorical(
             net_output, self._c_unnormalized_log_prob, inputs.get("taken_actions"), sampling_key
         )
 
         outputs["log_prob"] = log_prob
         outputs["net_output"] = net_output
+        outputs["entropy"] = entropy
         # avoid jax.errors.UnexpectedTracerError
         outputs["stddev"] = jnp.full_like(log_prob, jnp.nan)
         return actions, outputs
 
-    def get_entropy(self, stddev: Tensor, *, role: str = "") -> Tensor:
+    def get_entropy(self, outputs: dict[str, Any], *, role: str = "") -> Tensor:
         """Compute and return the entropy of the model.
 
-        :param stddev: Model standard deviation.
+        :param outputs: Extra output values (dictionary) returned by the :py:meth:`act` method.
         :param role: Role played by the model.
 
         :return: Entropy of the model.
         """
-        return _entropy(stddev)
+        return outputs["entropy"]

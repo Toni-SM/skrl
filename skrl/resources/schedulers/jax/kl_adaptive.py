@@ -19,7 +19,8 @@ def KLAdaptiveLR(
     .. note::
 
         This scheduler is only available for the A2C, AMP, PPO and RPO single-agent algorithms,
-        and IPPO and MAPPO multi-agent algorithms. Applying it to other agents will not change the learning rate.
+        and HAA2C, HAPPO, IPPO and MAPPO multi-agent algorithms. Applying it to other agents will not change
+        the learning rate.
 
     :param kl_threshold: Threshold for KL divergence.
     :param min_lr: Lower bound for learning rate.

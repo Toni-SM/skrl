@@ -32,7 +32,7 @@ def _categorical(net_output, unnormalized_log_prob, taken_actions, key):
     taken_actions = actions if taken_actions is None else taken_actions.astype(jnp.int32).reshape(-1)
     log_prob = jax.nn.log_softmax(logits)[jnp.arange(taken_actions.shape[0]), taken_actions]
 
-    return actions.reshape(-1, 1), log_prob.reshape(-1, 1)
+    return actions.reshape(-1, 1), log_prob.reshape(-1, 1), _entropy(logits)
 
 
 @jax.jit
@@ -100,6 +100,7 @@ class MultiCategoricalMixin:
 
             - ``"log_prob"``: log of the probability density function.
             - ``"net_output"``: network output.
+            - ``"entropy"``: entropy of the distribution (reduced as the log of the probability density function).
         """
         # use independent PRNG keys for the network and for sampling the actions (without modifying the given inputs)
         network_key, *sampling_keys = self._get_keys(inputs, 1 + self._mc_action_space_shape)
@@ -116,32 +117,38 @@ class MultiCategoricalMixin:
             taken_actions = [None] * self._mc_action_space_shape
 
         # compute actions and log_prob
-        actions, log_prob = [], []
+        actions, log_probs, entropies = [], [], []
         for _net_output, _taken_actions, _key in zip(net_outputs, taken_actions, sampling_keys):
-            _actions, _log_prob = _categorical(_net_output, self._mc_unnormalized_log_prob, _taken_actions, _key)
-            actions.append(_actions)
-            log_prob.append(_log_prob)
+            sub_action, sub_log_prob, sub_entropy = _categorical(
+                _net_output, self._mc_unnormalized_log_prob, _taken_actions, _key
+            )
+            actions.append(sub_action)
+            log_probs.append(sub_log_prob)
+            entropies.append(sub_entropy)
 
         actions = jnp.concatenate(actions, axis=-1)
-        log_prob = jnp.concatenate(log_prob, axis=-1)
+        log_prob = jnp.concatenate(log_probs, axis=-1)
+        entropy = jnp.concatenate(entropies, axis=-1)
 
         if self._mc_reduction is not None:
             log_prob = self._mc_reduction(log_prob, axis=-1)
+            entropy = self._mc_reduction(entropy, axis=-1, keepdims=True)
         if log_prob.ndim != actions.ndim:
             log_prob = jnp.expand_dims(log_prob, -1)
 
         outputs["log_prob"] = log_prob
         outputs["net_output"] = net_output
+        outputs["entropy"] = entropy
         # avoid jax.errors.UnexpectedTracerError
         outputs["stddev"] = jnp.full_like(log_prob, jnp.nan)
         return actions, outputs
 
-    def get_entropy(self, stddev: Tensor, *, role: str = "") -> Tensor:
+    def get_entropy(self, outputs: dict[str, Any], *, role: str = "") -> Tensor:
         """Compute and return the entropy of the model.
 
-        :param stddev: Model standard deviation.
+        :param outputs: Extra output values (dictionary) returned by the :py:meth:`act` method.
         :param role: Role played by the model.
 
         :return: Entropy of the model.
         """
-        return _entropy(stddev)
+        return outputs["entropy"]

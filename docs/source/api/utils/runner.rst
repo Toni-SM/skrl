@@ -66,6 +66,13 @@ Usage
                     :start-after: [start-cfg-yaml]
                     :end-before: [end-cfg-yaml]
 
+            .. group-tab:: Example .yaml file (MADDPG)
+
+                .. literalinclude:: ../../snippets/runner.txt
+                    :language: yaml
+                    :start-after: [start-cfg-multi-agent-yaml]
+                    :end-before: [end-cfg-agent-yaml]
+
     .. group-tab:: |_4| |warp| |_4|
 
         .. tabs::

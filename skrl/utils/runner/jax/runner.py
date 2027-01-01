@@ -221,8 +221,16 @@ class Runner:
         from skrl.agents.jax.sac import SAC, SAC_CFG
         from skrl.agents.jax.td3 import TD3, TD3_CFG
         from skrl.memories.jax import RandomMemory
+        from skrl.multi_agents.jax.haa2c import HAA2C, HAA2C_CFG
+        from skrl.multi_agents.jax.had3qn import HAD3QN, HAD3QN_CFG
+        from skrl.multi_agents.jax.haddpg import HADDPG, HADDPG_CFG
+        from skrl.multi_agents.jax.happo import HAPPO, HAPPO_CFG
+        from skrl.multi_agents.jax.hasac import HASAC, HASAC_CFG
+        from skrl.multi_agents.jax.hatd3 import HATD3, HATD3_CFG
         from skrl.multi_agents.jax.ippo import IPPO, IPPO_CFG
+        from skrl.multi_agents.jax.maddpg import MADDPG, MADDPG_CFG
         from skrl.multi_agents.jax.mappo import MAPPO, MAPPO_CFG
+        from skrl.multi_agents.jax.matd3 import MATD3, MATD3_CFG
         from skrl.trainers.jax import SequentialTrainer, SequentialTrainerCfg
         from skrl.utils.model_instantiators.jax import (
             categorical_model,
@@ -259,10 +267,26 @@ class Runner:
             "td3": TD3,
             "td3_cfg": TD3_CFG,
             # multi-agents
+            "haa2c": HAA2C,
+            "haa2c_cfg": HAA2C_CFG,
+            "had3qn": HAD3QN,
+            "had3qn_cfg": HAD3QN_CFG,
+            "haddpg": HADDPG,
+            "haddpg_cfg": HADDPG_CFG,
+            "happo": HAPPO,
+            "happo_cfg": HAPPO_CFG,
+            "hasac": HASAC,
+            "hasac_cfg": HASAC_CFG,
+            "hatd3": HATD3,
+            "hatd3_cfg": HATD3_CFG,
             "ippo": IPPO,
             "ippo_cfg": IPPO_CFG,
+            "maddpg": MADDPG,
+            "maddpg_cfg": MADDPG_CFG,
             "mappo": MAPPO,
             "mappo_cfg": MAPPO_CFG,
+            "matd3": MATD3,
+            "matd3_cfg": MATD3_CFG,
             # trainers
             "sequentialtrainer": SequentialTrainer,
             "sequentialtrainer_cfg": SequentialTrainerCfg,

@@ -79,6 +79,8 @@ JAX
 
 .. autofunction:: skrl.config.jax.parse_device
 
+.. autofunction:: skrl.config.jax.generate_key
+
 .. py:data:: skrl.config.jax.device
     :type: jax.Device
     :value: "cuda:${JAX_LOCAL_RANK}" | "cpu"
@@ -95,6 +97,12 @@ JAX
     Pseudo-random number generator (PRNG) key.
 
     Key is formatted as 32-bit unsigned integer and the default device is used.
+
+    .. note::
+
+        Do not use this key directly to generate random numbers, use :py:func:`skrl.config.jax.generate_key` instead.
+        Setting this property restarts the sequence of keys returned by the latter. Therefore, set it (e.g.: seed) once,
+        before creating the models and noises.
 
 .. py:data:: skrl.config.jax.local_rank
     :type: int

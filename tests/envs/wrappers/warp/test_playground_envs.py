@@ -62,12 +62,15 @@ def test_env(capsys: pytest.CaptureFixture, task_name: str):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, wp.array) and observation.shape == (num_envs, num_observations)
         assert isinstance(info, Mapping)
         assert isinstance(state, wp.array) and state.shape == (num_envs, num_states)
+        assert final_observation is observation and final_state is state
         for _ in range(episode_length):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, wp.array) and observation.shape == (num_envs, num_observations)
             assert isinstance(reward, wp.array) and reward.shape == (num_envs, 1)
@@ -78,6 +81,13 @@ def test_env(capsys: pytest.CaptureFixture, task_name: str):
             assert observation.dtype == wp.float32 and reward.dtype == wp.float32
             assert terminated.dtype == wp.int8 and truncated.dtype == wp.int8
             assert observation.device == env.device
+            assert isinstance(final_observation, wp.array) and final_observation.shape == (num_envs, num_observations)
+            assert isinstance(final_state, wp.array) and final_state.shape == (num_envs, num_states)
+            if bool((wp.to_torch(terminated) | wp.to_torch(truncated)).any()):
+                # the final observations/states are the ones before the wrapper resets the environments
+                assert final_observation is not observation and final_state is not state
+            else:
+                assert final_observation is observation and final_state is state
         # episodes are truncated (time limit) at the last step
         assert bool(wp.to_torch(truncated).all())
 

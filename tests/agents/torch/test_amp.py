@@ -278,3 +278,78 @@ def test_agent(
     trainer = SequentialTrainer(cfg=cfg_trainer, env=env, agents=agent)
 
     trainer.train()
+
+
+@pytest.mark.parametrize("task_reward_scale", [0.0, 0.5, 1.0])
+def test_time_limit_bootstrap_scale(task_reward_scale):
+    num_envs, discount_factor, style_reward_scale = 4, 0.99, 2.0
+    space = gymnasium.spaces.Box(low=-1, high=1, shape=(3,))
+
+    # models
+    network = [{"name": "net", "input": "OBSERVATIONS", "layers": [5], "activations": "relu"}]
+    model_kwargs = {"observation_space": space, "action_space": space, "device": "cpu", "network": network}
+    models = {
+        "policy": gaussian_model(**model_kwargs, output="ACTIONS"),
+        "value": deterministic_model(**model_kwargs, output="ONE"),
+        "discriminator": deterministic_model(**model_kwargs, output="ONE"),
+    }
+    for role, model in models.items():
+        model.init_state_dict(role=role)
+    models["value"].init_parameters(method_name="constant_", val=1.0)  # avoid values close to zero
+
+    # agent
+    memory = RandomMemory(memory_size=1, num_envs=num_envs, device="cpu")
+    agent = Agent(
+        models=models,
+        memory=memory,
+        cfg={
+            "rollouts": 1,
+            "learning_epochs": 1,
+            "mini_batches": 1,
+            "discount_factor": discount_factor,
+            "amp_batch_size": 4,
+            "task_reward_scale": task_reward_scale,
+            "style_reward_scale": style_reward_scale,
+            "time_limit_bootstrap": True,
+            "experiment": {"write_interval": 0, "checkpoint_interval": 0},
+        },
+        observation_space=space,
+        action_space=space,
+        device="cpu",
+        amp_observation_space=space,
+        motion_dataset=RandomMemory(memory_size=4, device="cpu"),
+        reply_buffer=RandomMemory(memory_size=4, device="cpu"),
+        collect_reference_motions=lambda num_samples: torch.rand(num_samples, 3),
+    )
+    agent.init()
+    agent.enable_training_mode(True)
+
+    # record a single transition (only half of the environments are truncated)
+    observations, next_observations, amp_observations = torch.rand(3, num_envs, 3).unbind()
+    rewards = torch.rand(num_envs, 1)
+    with torch.no_grad():
+        # the expected return does not depend on the truncation: both cases bootstrap from the next observations
+        next_values = models["value"].act({"observations": next_observations}, role="value")[0]
+        logits = models["discriminator"].act({"observations": amp_observations}, role="discriminator")[0]
+        style_rewards = torch.nn.functional.softplus(logits)  # -log(1 - sigmoid(logits))
+        returns = task_reward_scale * rewards + style_reward_scale * style_rewards + discount_factor * next_values
+
+        actions, _ = agent.act(observations, None, timestep=0, timesteps=1)
+        agent.record_transition(
+            observations=observations,
+            states=None,
+            actions=actions,
+            rewards=rewards,
+            next_observations=next_observations,
+            next_states=None,
+            final_observations=next_observations,
+            final_states=None,
+            terminated=torch.zeros(num_envs, 1, dtype=torch.bool),
+            truncated=torch.tensor([[True], [False], [True], [False]]),
+            infos={"amp_obs": amp_observations},
+            timestep=0,
+            timesteps=1,
+        )
+    agent.post_interaction(timestep=0, timesteps=1)
+
+    torch.testing.assert_close(memory.get_tensor_by_name("returns")[0], returns)

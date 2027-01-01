@@ -157,8 +157,6 @@ class IPPO(MultiAgent):
             cfg=IPPO_CFG(**cfg) if isinstance(cfg, dict) else cfg,
         )
 
-        self._policy_update_key = jax.device_put(config.jax.key, self.device)
-
         # models
         self.policies = {uid: self.models[uid].get("policy") for uid in self.possible_agents}
         self.values = {uid: self.models[uid].get("value") for uid in self.possible_agents}
@@ -332,7 +330,9 @@ class IPPO(MultiAgent):
         actions: dict[str, Tensor],
         rewards: dict[str, Tensor],
         next_observations: dict[str, Tensor],
-        next_states: dict[str, Tensor],
+        next_states: dict[str, Tensor | None],
+        final_observations: dict[str, Tensor],
+        final_states: dict[str, Tensor | None],
         terminated: dict[str, Tensor],
         truncated: dict[str, Tensor],
         infos: dict[str, Any],
@@ -347,6 +347,10 @@ class IPPO(MultiAgent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -360,6 +364,8 @@ class IPPO(MultiAgent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -379,8 +385,8 @@ class IPPO(MultiAgent):
                 # time-limit (truncation) bootstrapping
                 if self.cfg.time_limit_bootstrap[uid] and truncated[uid].any():
                     inputs = {
-                        "observations": self._observation_preprocessor[uid](next_observations[uid]),
-                        "states": self._state_preprocessor[uid](next_states[uid]),
+                        "observations": self._observation_preprocessor[uid](final_observations[uid]),
+                        "states": self._state_preprocessor[uid](final_states[uid]),
                     }
                     next_values, _ = self.values[uid].act(inputs, role="value")
                     next_values = self._value_preprocessor[uid](next_values, inverse=True)
@@ -491,11 +497,11 @@ class IPPO(MultiAgent):
                 }
 
                 # compute policy loss
-                self._policy_update_key, key = jax.random.split(self._policy_update_key)
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss, entropy_loss, kl_divergence, stddev = _update_policy(
                     policy.act,
                     policy.state_dict,
-                    {**inputs, "taken_actions": sampled_actions, "key": key},
+                    {**inputs, "taken_actions": sampled_actions, "key": config.jax.generate_key()},
                     sampled_log_prob,
                     sampled_advantages,
                     self.cfg.ratio_clip[uid],
@@ -589,6 +595,6 @@ class IPPO(MultiAgent):
         self.track_data(f"Policy / Standard deviation ({uid})", stddev.mean().item())
 
         if self.policy_scheduler[uid]:
-            self.track_data("Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
+            self.track_data(f"Learning / Policy learning rate ({uid})", self.policy_learning_rate[uid])
         if self.value_scheduler[uid]:
-            self.track_data("Learning / Value learning rate ({uid})", self.value_learning_rate[uid])
+            self.track_data(f"Learning / Value learning rate ({uid})", self.value_learning_rate[uid])

@@ -35,6 +35,8 @@ class DeterministicMixin:
             - ``"observations"``: observation of the environment used to make the decision.
             - ``"states"``: state of the environment used to make the decision.
             - ``"taken_actions"``: actions taken by the policy for the given observations/states.
+            - ``"key"``: pseudo-random number generator (PRNG) key. It is not generated if not provided: models that
+              generate random numbers (e.g.: dropout) require it to be given (e.g.: ``config.jax.generate_key()``).
         :param role: Role played by the model.
         :param params: Parameters used to compute the output. If not provided, internal parameters will be used.
 

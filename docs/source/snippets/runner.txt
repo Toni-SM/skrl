@@ -66,7 +66,8 @@ seed: 42
 # Models are instantiated using skrl's model instantiator utility
 # https://skrl.readthedocs.io/en/latest/api/utils/model_instantiators.html
 models:
-  separate: False
+  shared:
+    roles: [[policy, value]]
   policy:  # see gaussian_model parameters
     class: GaussianMixin
     clip_actions: False
@@ -140,3 +141,86 @@ trainer:
   timesteps: 4800
   environment_info: log
 # [end-cfg-yaml]
+
+# =============================================================================
+
+# [start-cfg-shared-yaml]
+models:
+  shared:
+    # groups of roles (pairs) that share the same model within each agent
+    roles: [[policy, value]]
+    # roles whose model is shared by all the agents (the same instance is given to every agent)
+    agents: [policy, value]
+  policy:
+    ...
+  value:
+    ...
+# [end-cfg-shared-yaml]
+
+
+# [start-cfg-multi-agent-yaml]
+seed: 42
+
+
+# Models are instantiated using skrl's model instantiator utility
+# https://skrl.readthedocs.io/en/latest/api/utils/model_instantiators.html
+models:
+  shared:
+    agents: [critic, target_critic]  # remove it to use a critic per agent
+  policy: &policy  # see deterministic_model parameters
+    class: DeterministicMixin
+    clip_actions: True
+    network:
+      - name: net
+        input: OBSERVATIONS
+        layers: [128, 128]
+        activations: relu
+    output: tanh(ACTIONS)
+  target_policy: *policy
+  critic: &critic  # built with the joint action space of all the agents
+    class: DeterministicMixin
+    network:
+      - name: net
+        input: concatenate([STATES, ACTIONS])
+        layers: [128, 128]
+        activations: relu
+    output: ONE
+  target_critic: *critic
+
+
+# Replay memory (one per agent)
+# https://skrl.readthedocs.io/en/latest/api/memories/random.html
+memory:
+  class: RandomMemory
+  memory_size: 50000
+
+
+# MADDPG multi-agent configuration
+# https://skrl.readthedocs.io/en/latest/api/multi_agents/maddpg.html
+agent:
+  class: MADDPG
+  gradient_steps: 1
+  batch_size: 1000
+  discount_factor: 0.99
+  polyak: 0.005
+  learning_rate: [5.0e-04, 1.0e-03]  # policy, critic
+  random_timesteps: 500
+  learning_starts: 500
+  exploration_noise: GaussianNoise
+  exploration_noise_kwargs:
+    mean: 0
+    std: 0.05
+  # logging and checkpoint
+  experiment:
+    directory: "simple_spread"
+    experiment_name: ""
+    write_interval: auto
+    checkpoint_interval: auto
+
+
+# Sequential trainer
+# https://skrl.readthedocs.io/en/latest/api/trainers/sequential.html
+trainer:
+  class: SequentialTrainer
+  timesteps: 25000
+# [end-cfg-multi-agent-yaml]

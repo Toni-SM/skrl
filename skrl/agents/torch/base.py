@@ -9,7 +9,6 @@ import datetime
 import os
 from abc import ABC, abstractmethod
 import gymnasium
-from packaging import version
 
 import numpy as np
 import torch
@@ -327,11 +326,13 @@ class Agent(ABC):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -352,6 +353,10 @@ class Agent(ABC):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -434,10 +439,7 @@ class Agent(ABC):
 
         :param path: Path to load the agent from.
         """
-        if version.parse(torch.__version__) >= version.parse("1.13"):
-            modules = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
-        else:
-            modules = torch.load(path, map_location=self.device)
+        modules = torch.load(path, map_location=self.device, weights_only=False)  # prevent torch:FutureWarning
         if type(modules) is dict:
             for name, data in modules.items():
                 module = self.checkpoint_modules.get(name)

@@ -5,6 +5,7 @@ from collections.abc import Mapping
 import gymnasium as gym
 from pettingzoo.butterfly import pistonball_v6
 
+import numpy as np
 import torch
 
 from skrl.envs.wrappers.torch import wrap_env
@@ -53,6 +54,7 @@ def test_env(capsys: pytest.CaptureFixture):
     for _ in range(2):
         observation, info = env.reset()
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, Mapping)
         assert isinstance(state, Mapping)
         assert isinstance(info, Mapping)
@@ -63,9 +65,11 @@ def test_env(capsys: pytest.CaptureFixture):
             assert isinstance(state[agent], torch.Tensor) and state[agent].shape == torch.Size(
                 [num_envs, math.prod((560, 880, 3))]
             )
+            assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
         for _ in range(3):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, Mapping)
             assert isinstance(state, Mapping)
@@ -87,5 +91,43 @@ def test_env(capsys: pytest.CaptureFixture):
                 assert isinstance(truncated[agent], torch.Tensor) and truncated[agent].shape == torch.Size(
                     [num_envs, 1]
                 )
+                # no episode ended: the final observations/states are the current ones
+                assert final_observation[agent] is observation[agent] and final_state[agent] is state[agent]
 
     env.close()
+
+
+class _AutoResetEnv:
+    """Vectorized environment whose second sub-environment is truncated and auto-reset at every step."""
+
+    num_envs = 2
+    possible_agents = agents = ["agent_0", "agent_1"]
+    observation_spaces = {uid: gym.spaces.Box(low=-100, high=100, shape=(1,)) for uid in possible_agents}
+    action_spaces = {uid: gym.spaces.Box(low=-1, high=1, shape=(1,)) for uid in possible_agents}
+    state_space = gym.spaces.Box(low=-100, high=100, shape=(1,))
+
+    def _values(self, value):
+        return {uid: np.full((2, 1), value + i, dtype=np.float32) for i, uid in enumerate(self.possible_agents)}
+
+    def reset(self, seed=None, options=None):
+        return self._values(0), {}
+
+    def step(self, actions):
+        infos = {"final_observations": self._values(10), "final_states": np.full((2, 1), 20, dtype=np.float32)}
+        flags = {uid: np.array([False, True]) for uid in self.possible_agents}
+        zeros = {uid: np.zeros(2) for uid in self.possible_agents}
+        return self._values(0), zeros, {uid: np.zeros(2, dtype=bool) for uid in self.possible_agents}, flags, infos
+
+    def state(self):
+        return np.zeros((2, 1), dtype=np.float32)
+
+
+def test_final_values_from_infos():
+    env = PettingZooWrapper(_AutoResetEnv())
+    env.reset()
+    env.step({uid: torch.zeros((2, 1), device=env.device) for uid in env.possible_agents})
+    final_observations, final_states = env.final()
+    # the final values are only used for the sub-environment whose episode ended
+    for i, uid in enumerate(env.possible_agents):
+        assert final_observations[uid].flatten().tolist() == [i, 10 + i]
+        assert final_states[uid].flatten().tolist() == [0, 20]

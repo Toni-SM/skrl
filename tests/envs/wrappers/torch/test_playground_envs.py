@@ -62,12 +62,15 @@ def test_env(capsys: pytest.CaptureFixture, task_name: str):
         state = env.state()
         observation, info = env.reset()  # edge case: parallel environments are autoreset
         state = env.state()
+        final_observation, final_state = env.final()
         assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size([num_envs, num_observations])
         assert isinstance(info, Mapping)
         assert isinstance(state, torch.Tensor) and state.shape == torch.Size([num_envs, num_states])
+        assert final_observation is observation and final_state is state
         for _ in range(episode_length):
             observation, reward, terminated, truncated, info = env.step(action)
             state = env.state()
+            final_observation, final_state = env.final()
             env.render()
             assert isinstance(observation, torch.Tensor) and observation.shape == torch.Size(
                 [num_envs, num_observations]
@@ -80,6 +83,15 @@ def test_env(capsys: pytest.CaptureFixture, task_name: str):
             assert observation.dtype == torch.float32 and reward.dtype == torch.float32
             assert terminated.dtype == torch.bool and truncated.dtype == torch.bool
             assert observation.device == env.device
+            assert isinstance(final_observation, torch.Tensor) and final_observation.shape == torch.Size(
+                [num_envs, num_observations]
+            )
+            assert isinstance(final_state, torch.Tensor) and final_state.shape == torch.Size([num_envs, num_states])
+            if bool((terminated | truncated).any()):
+                # the final observations/states are the ones before the wrapper resets the environments
+                assert final_observation is not observation and final_state is not state
+            else:
+                assert final_observation is observation and final_state is state
         # episodes are truncated (time limit) at the last step
         assert bool(truncated.all())
 

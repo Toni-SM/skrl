@@ -16,6 +16,7 @@ from skrl.resources.schedulers.warp import KLAdaptiveLR  # noqa
 from skrl.trainers.warp import Trainer
 from skrl.utils import set_seed
 from skrl.utils.framework.warp import scalar_mul
+from skrl.utils.spaces.warp import compute_joint_space
 
 
 class Runner:
@@ -117,7 +118,18 @@ class Runner:
             if "shared_state_preprocessor_kwargs" in cfg["agent"]:
                 del cfg["agent"]["shared_state_preprocessor_kwargs"]
         # remove 'random_timesteps' and 'learning_starts' unsupported configuration from on-policy agents
-        if cfg.get("agent", {}).get("class", "").lower() in ["a2c", "amp", "ppo", "rpo", "trpo", "ippo", "mappo"]:
+        if cfg.get("agent", {}).get("class", "").lower() in [
+            "a2c",
+            "amp",
+            "ppo",
+            "rpo",
+            "trpo",
+            "haa2c",
+            "happo",
+            "hatrpo",
+            "ippo",
+            "mappo",
+        ]:
             for name in ["random_timesteps", "learning_starts"]:
                 if name in cfg["agent"]:
                     logger.warning(
@@ -125,7 +137,75 @@ class Runner:
                         "It will be ignored (remove it from the configuration to suppress this warning)"
                     )
                     del cfg["agent"][name]
+        # replace `models.separate` by `models.shared`
+        models_cfg = cfg.get("models", {})
+        if "separate" in models_cfg:
+            if "shared" in models_cfg:
+                raise ValueError(
+                    "The 'models.separate' (deprecated) and 'models.shared' fields cannot be defined at the same time"
+                )
+            logger.warning(
+                "The 'models.separate' field in the configuration is deprecated. Use 'models.shared' instead"
+            )
+            separate = models_cfg.pop("separate")
+            models_cfg["shared"] = {} if separate else {"roles": [list(models_cfg)]}
         return cfg
+
+    @staticmethod
+    def _parse_shared_models(*, shared: Any, roles: list[str]) -> tuple[list[list[str]], list[str]]:
+        """Parse and check the relations between models (``models.shared`` field).
+
+        :param shared: Relations between models. Supported keys (both optional) are:
+
+            - ``"roles"``: list of groups (pairs) of roles. Each agent has a single model instance for the group.
+            - ``"agents"``: list of roles. For each role, all the agents have the same model instance.
+        :param roles: Name of all the defined model roles.
+
+        :return: Groups of roles (policy first, then in the order in which they are defined) that share the same instance,
+            and roles whose instance is shared by all the agents.
+
+        :raises ValueError: If the relations between models are not valid.
+        """
+        if not isinstance(shared, dict):
+            raise ValueError(
+                f"The 'models.shared' field must be a mapping with keys 'roles' and/or 'agents' ({shared})"
+            )
+        unknown_keys = [key for key in shared if key not in ["roles", "agents"]]
+        if unknown_keys:
+            raise ValueError(
+                f"The 'models.shared' field has unknown keys ({unknown_keys}). Use 'roles' and/or 'agents'"
+            )
+        # roles that share the same instance (within each agent)
+        groups = shared.get("roles", [])
+        if not isinstance(groups, (list, tuple)) or not all(isinstance(group, (list, tuple)) for group in groups):
+            raise ValueError(f"The 'models.shared.roles' field must be a list of groups (lists) of roles ({groups})")
+        grouped_roles = [role for group in groups for role in group]
+        # roles whose instance is shared by all the agents
+        agents_roles = shared.get("agents", [])
+        if not isinstance(agents_roles, (list, tuple)):
+            raise ValueError(f"The 'models.shared.agents' field must be a list of roles ({agents_roles})")
+        # check roles
+        undefined_roles = [role for role in [*grouped_roles, *agents_roles] if role not in roles]
+        if undefined_roles:
+            raise ValueError(
+                f"The 'models.shared' field has roles ({undefined_roles}) not defined in 'models' ({roles})"
+            )
+        for group in groups:
+            if len(group) != 2 or len(set(group)) != 2:
+                raise ValueError(
+                    "Runner currently only supports shared models made up of exactly two different roles, "
+                    f"got {group}. Use 'models.shared.roles' to define which roles share the same model"
+                )
+            if len(set(group) & set(agents_roles)) == 1:
+                raise ValueError(
+                    f"The roles that share the same model ({group}) must be, all or none of them, "
+                    f"in the 'models.shared.agents' field ({agents_roles})"
+                )
+        if len(set(grouped_roles)) != len(grouped_roles):
+            raise ValueError(f"The 'models.shared.roles' field has roles in more than one group ({groups})")
+        # sort the roles: shared models reuse the policy's forward pass for the other role, so the policy must be the first
+        groups = [sorted(group, key=lambda role: (role != "policy", roles.index(role))) for group in groups]
+        return groups, list(agents_roles)
 
     def _component(self, name: str) -> Type:
         """Get skrl component (e.g.: agent, trainer, etc..) from string identifier.
@@ -227,116 +307,125 @@ class Runner:
             raise ValueError(f"The 'agent.class' field is not defined in the specified configuration")
         agent_class = agent_class.lower()
 
+        # get the action space of the centralized critics: joint action space of all the agents
+        # (algorithms with centralized critics that take, or output a value for, the joint action must be listed here)
+        joint_action_space = None
+        if agent_class in ["haddpg", "hasac", "hatd3", "maddpg", "matd3"]:
+            joint_action_space = compute_joint_space(
+                [action_spaces[uid] for uid in possible_agents], mode="concatenate"
+            )
+        elif agent_class in ["had3qn"]:
+            joint_action_space = compute_joint_space([action_spaces[uid] for uid in possible_agents], mode="product")
+        centralized_roles = []
+        if joint_action_space is not None:
+            centralized_roles = ["critic", "critic_1", "critic_2"]
+            centralized_roles += [f"target_{role}" for role in centralized_roles]
+
+        models_cfg = cfg.get("models")
+        if not models_cfg:
+            raise ValueError("The 'models' field is not defined in the specified configuration")
+        # get relations between models and remove 'shared' key
+        shared = models_cfg.pop("shared", {})
+        groups, agents_roles = self._parse_shared_models(shared=shared, roles=list(models_cfg))
+        for group in groups:
+            if len({role in centralized_roles for role in group}) > 1:
+                raise ValueError(
+                    f"Roles {group} cannot share the same model since only some of them use the joint action space"
+                )
+        # check the spaces used by the models shared by all the agents (they are built with the first agent's spaces)
+        for role in agents_roles:
+            for token, spaces in {
+                "OBSERVATION": observation_spaces,
+                "STATE": state_spaces,
+                "ACTION": {} if role in centralized_roles else action_spaces,
+            }.items():
+                if token in str(models_cfg[role]) and any(
+                    space != spaces[possible_agents[0]] for space in spaces.values()
+                ):
+                    raise ValueError(
+                        f"The '{role}' model cannot be shared by all the agents since it uses their "
+                        f"{token.lower()} spaces, which are not equal ({spaces})"
+                    )
+
         # instantiate models
         models = {}
         for agent_id in possible_agents:
-            _cfg = copy.deepcopy(cfg)
             models[agent_id] = {}
-            models_cfg = _cfg.get("models")
-            if not models_cfg:
-                raise ValueError("The 'models' field is not defined in the specified configuration")
-            # get separate (non-shared) configuration and remove 'separate' key
-            try:
-                separate = models_cfg["separate"]
-                del models_cfg["separate"]
-            except KeyError:
-                separate = True
-                logger.warning(
-                    "The 'models.separate' field is not defined in the specified configuration. Falling back to True by default"
-                )
-            # non-shared models
-            if separate:
-                for role in models_cfg:
-                    # get instantiator function and remove 'class' key
-                    model_class = models_cfg[role].get("class")
-                    if not model_class:
-                        raise ValueError(
-                            f"The 'models.{role}.class' field is not defined in the specified configuration"
+            for role in models_cfg:
+                # model already instantiated along with another role
+                if role in models[agent_id]:
+                    continue
+                # model shared by all the agents: use the first agent's instance
+                if role in agents_roles and agent_id != possible_agents[0]:
+                    models[agent_id][role] = models[possible_agents[0]][role]
+                    continue
+                group = next((group for group in groups if role in group), [role])
+                # get specific spaces according to agent/model cfg
+                observation_space = observation_spaces[agent_id]
+                if agent_class == "amp" and role == "discriminator":
+                    try:
+                        observation_space = env.amp_observation_space
+                    except Exception as e:
+                        logger.warning(
+                            "Unable to get AMP space via 'env.amp_observation_space'. Using 'env.observation_space' instead"
                         )
-                    del models_cfg[role]["class"]
-                    model_class = self._component(model_class)
-                    # get specific spaces according to agent/model cfg
-                    observation_space = observation_spaces[agent_id]
-                    if agent_class == "amp" and role == "discriminator":
-                        try:
-                            observation_space = env.amp_observation_space
-                        except Exception as e:
-                            logger.warning(
-                                "Unable to get AMP space via 'env.amp_observation_space'. Using 'env.observation_space' instead"
-                            )
-                    # print model source
-                    if self._verbose:
-                        source = model_class(
-                            observation_space=observation_space,
-                            state_space=state_spaces[agent_id],
-                            action_space=action_spaces[agent_id],
-                            device=device,
-                            **self._process_cfg(models_cfg[role]),
-                            return_source=True,
-                        )
-                        print("==================================================")
-                        print(f"Model (role): {role}")
-                        print("==================================================\n")
-                        print(source)
-                        print("--------------------------------------------------")
-                    # instantiate model
-                    models[agent_id][role] = model_class(
-                        observation_space=observation_space,
-                        state_space=state_spaces[agent_id],
-                        action_space=action_spaces[agent_id],
-                        device=device,
-                        **self._process_cfg(models_cfg[role]),
-                    )
-            # shared models
-            else:
-                roles = list(models_cfg.keys())
-                if len(roles) != 2:
-                    raise ValueError(
-                        "Runner currently only supports shared models, made up of exactly two models. "
-                        "Set 'separate' field to True to create non-shared models for the given cfg"
-                    )
-                # get shared model structure and parameters
+                action_space = action_spaces[agent_id]
+                if role in centralized_roles:
+                    action_space = joint_action_space
+                # get instantiator functions and parameters (without the 'class' key)
                 structure = []
                 parameters = []
-                for role in roles:
-                    # get instantiator function and remove 'class' key
-                    model_structure = models_cfg[role].get("class")
-                    if not model_structure:
+                for group_role in group:
+                    model_class = models_cfg[group_role].get("class")
+                    if not model_class:
                         raise ValueError(
-                            f"The 'models.{role}.class' field is not defined in the specified configuration"
+                            f"The 'models.{group_role}.class' field is not defined in the specified configuration"
                         )
-                    del models_cfg[role]["class"]
-                    structure.append(model_structure)
-                    parameters.append(self._process_cfg(models_cfg[role]))
-                model_class = self._component("Shared")
+                    structure.append(model_class)
+                    parameters.append(self._process_cfg(models_cfg[group_role]))
+                # - non-shared model
+                if len(group) == 1:
+                    model_class = self._component(structure[0])
+                    model_kwargs = parameters[0]
+                # - shared model (roles)
+                else:
+                    if len({model_class.lower() for model_class in structure}) != len(structure):
+                        raise ValueError(
+                            f"Roles {group} cannot share the same model since they have the same class ({structure[0]})"
+                        )
+                    model_class = self._component("Shared")
+                    model_kwargs = {
+                        "structure": structure,
+                        "roles": group,
+                        "parameters": parameters,
+                        # the output of the shared layers must not be reused between agents
+                        "single_forward_pass": role not in agents_roles,
+                    }
                 # print model source
                 if self._verbose:
                     source = model_class(
-                        observation_space=observation_spaces[agent_id],
+                        observation_space=observation_space,
                         state_space=state_spaces[agent_id],
-                        action_space=action_spaces[agent_id],
+                        action_space=action_space,
                         device=device,
-                        structure=structure,
-                        roles=roles,
-                        parameters=parameters,
+                        **model_kwargs,
                         return_source=True,
                     )
                     print("==================================================")
-                    print(f"Shared model (roles): {roles}")
+                    print(f"Model (role): {role}" if len(group) == 1 else f"Shared model (roles): {group}")
                     print("==================================================\n")
                     print(source)
                     print("--------------------------------------------------")
                 # instantiate model
-                models[agent_id][roles[0]] = model_class(
-                    observation_space=observation_spaces[agent_id],
+                model = model_class(
+                    observation_space=observation_space,
                     state_space=state_spaces[agent_id],
-                    action_space=action_spaces[agent_id],
+                    action_space=action_space,
                     device=device,
-                    structure=structure,
-                    roles=roles,
-                    parameters=parameters,
+                    **model_kwargs,
                 )
-                models[agent_id][roles[1]] = models[agent_id][roles[0]]
+                for group_role in group:
+                    models[agent_id][group_role] = model
 
         # initialize lazy modules' parameters
         for agent_id in possible_agents:
@@ -411,8 +500,41 @@ class Runner:
                 "action_space": action_spaces[agent_id],
             }
         # multi-agent configuration and instantiation
-        elif agent_class in ["ippo", "mappo"]:
-            raise NotImplementedError
+        elif agent_class in [
+            "haa2c",
+            "had3qn",
+            "haddpg",
+            "happo",
+            "hasac",
+            "hatd3",
+            "hatrpo",
+            "ippo",
+            "maddpg",
+            "mappo",
+            "matd3",
+        ]:
+            agent_cfg = self._component(f"{agent_class}_CFG")(**self._process_cfg(cfg["agent"]))
+            # expand the configuration to update the keyword arguments of each agent
+            agent_cfg.expand(possible_agents=possible_agents)
+            agent_cfg = dataclasses.asdict(agent_cfg)
+            for agent_id in possible_agents:
+                for name, kwargs in {
+                    "observation_preprocessor_kwargs": {"size": observation_spaces[agent_id], "device": device},
+                    "state_preprocessor_kwargs": {"size": state_spaces[agent_id], "device": device},
+                    "value_preprocessor_kwargs": {"size": 1, "device": device},
+                    "exploration_noise_kwargs": {"device": device},
+                    "smooth_regularization_noise_kwargs": {"device": device},
+                }.items():
+                    if name in agent_cfg:
+                        agent_cfg[name][agent_id].update(kwargs)
+            agent_kwargs = {
+                "models": models,
+                "memories": memories,
+                "observation_spaces": observation_spaces,
+                "state_spaces": state_spaces,
+                "action_spaces": action_spaces,
+                "possible_agents": possible_agents,
+            }
         else:
             raise ValueError(f"Agent class '{agent_class}' is not supported in the runner cfg")
         return self._component(agent_class)(cfg=agent_cfg, device=device, **agent_kwargs)

@@ -155,8 +155,6 @@ class RPO(Agent):
             cfg=RPO_CFG(**cfg) if isinstance(cfg, dict) else cfg,
         )
 
-        self._policy_update_key = jax.device_put(config.jax.key, self.device)
-
         # models
         self.policy = self.models.get("policy")
         self.value = self.models.get("value")
@@ -297,11 +295,13 @@ class RPO(Agent):
         self,
         *,
         observations: Tensor,
-        states: Tensor,
+        states: Tensor | None,
         actions: Tensor,
         rewards: Tensor,
         next_observations: Tensor,
-        next_states: Tensor,
+        next_states: Tensor | None,
+        final_observations: Tensor,
+        final_states: Tensor | None,
         terminated: Tensor,
         truncated: Tensor,
         infos: Any,
@@ -316,6 +316,10 @@ class RPO(Agent):
         :param rewards: Instant rewards achieved by the current actions.
         :param next_observations: Next environment observations.
         :param next_states: Next environment states.
+        :param final_observations: Environment observations with which the transitions ended
+            (before the auto-reset of environments, if any).
+        :param final_states: Environment states with which the transitions ended
+            (before the auto-reset of environments, if any).
         :param terminated: Signals that indicate episodes have terminated.
         :param truncated: Signals that indicate episodes have been truncated.
         :param infos: Additional information about the environment.
@@ -329,6 +333,8 @@ class RPO(Agent):
             rewards=rewards,
             next_observations=next_observations,
             next_states=next_states,
+            final_observations=final_observations,
+            final_states=final_states,
             terminated=terminated,
             truncated=truncated,
             infos=infos,
@@ -456,11 +462,11 @@ class RPO(Agent):
                 }
 
                 # compute policy loss
-                self._policy_update_key, key = jax.random.split(self._policy_update_key)
+                # (provide a new PRNG key since the one generated within a compiled function is constant)
                 grad, policy_loss, entropy_loss, kl_divergence, stddev = _update_policy(
                     self.policy.act,
                     self.policy.state_dict,
-                    {**inputs, "taken_actions": sampled_actions, "key": key},
+                    {**inputs, "taken_actions": sampled_actions, "key": config.jax.generate_key()},
                     sampled_log_prob,
                     sampled_advantages,
                     self.cfg.ratio_clip,

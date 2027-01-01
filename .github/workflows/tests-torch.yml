@@ -212,6 +212,15 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-minimum-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-minimum-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-minimum-utils-runner-coverage.html \
+          tests/utils/runner/torch
     - name: Run tests (exporter)
       run: |
         pytest \
@@ -471,6 +480,15 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:torch-latest-utils-distributed-coverage.html \
           tests/utils/distributed/torch
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=torch-latest-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/torch \
+          --cov-report term:skip-covered \
+          --cov-report html:torch-latest-utils-runner-coverage.html \
+          tests/utils/runner/torch
     - name: Run tests (exporter)
       run: |
         python -m pip install --quiet onnx onnxruntime onnxscript

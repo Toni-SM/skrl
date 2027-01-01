@@ -185,6 +185,15 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:warp-minimum-utils-framework-coverage.html \
           tests/utils/framework/warp
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=warp-minimum-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/warp \
+          --cov-report term:skip-covered \
+          --cov-report html:warp-minimum-utils-runner-coverage.html \
+          tests/utils/runner/warp
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6
@@ -350,6 +359,15 @@ jobs:
           --cov-report term:skip-covered \
           --cov-report html:warp-latest-utils-framework-coverage.html \
           tests/utils/framework/warp
+    - name: Run tests (runner)
+      run: |
+        pytest \
+          --self-contained-html \
+          --html=warp-latest-utils-runner-pytest.html \
+          --cov=skrl/utils/runner/warp \
+          --cov-report term:skip-covered \
+          --cov-report html:warp-latest-utils-runner-coverage.html \
+          tests/utils/runner/warp
     # report
     - name: Save reports
       uses: actions/upload-artifact@v6

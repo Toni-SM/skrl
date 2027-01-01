@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Add HAA2C, HAD3QN, HADDPG, HAPPO, HASAC, HATD3, MADDPG and MATD3 multi-agents in PyTorch and JAX,
   and HATRPO multi-agent in PyTorch
 - Add utility to export PyTorch and JAX models (and their preprocessors) as ONNX files
+- Add the `models.shared` field to the runners' configuration to define the relations between models:
+  roles that share the same model, and models shared by all the agents. Deprecate the `models.separate` field
 
 ### Changed (breaking changes)
 - Add the `final` method to environment wrappers to get the observations and states with which the last transitions

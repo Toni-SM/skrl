@@ -41,13 +41,13 @@ def compute_gae(
     :param last_values: Last values obtained by the agent.
     :param discount_factor: Discount factor.
     :param lambda_coefficient: Lambda coefficient.
-    :param time_limit_bootstrap: Whether to use time-limit (truncation) bootstrapping.
+    :param time_limit_bootstrap: Kept for compatibility. Any time-limit bootstrap is already included in rewards.
 
     :return: Generalized Advantage Estimator.
     """
     advantage = 0
     advantages = torch.zeros_like(rewards)
-    not_done = ((terminated | truncated) if time_limit_bootstrap else terminated).logical_not()
+    not_done = (terminated | truncated).logical_not()
     memory_size = rewards.shape[0]
 
     # advantages computation
@@ -398,7 +398,6 @@ class MAPPO(MultiAgent):
             last_values=last_values,
             discount_factor=self.cfg.discount_factor[uid],
             lambda_coefficient=self.cfg.gae_lambda[uid],
-            time_limit_bootstrap=self.cfg.time_limit_bootstrap[uid],
         )
 
         memory.set_tensor_by_name("values", self._value_preprocessor[uid](values, train=True))

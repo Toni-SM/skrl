@@ -55,7 +55,6 @@ def _compute_gae(
     last_values: wp.array2d[float],
     discount_factor: float,
     lambda_coefficient: float,
-    time_limit_bootstrap: int,
     memory_size: int,
 ):
     j = wp.tid()  # number of environments
@@ -63,10 +62,7 @@ def _compute_gae(
     not_done = float(0.0)
 
     for i in reversed(range(memory_size)):
-        if time_limit_bootstrap:
-            not_done = wp.float(wp.unot(wp.add(terminated[i, j, 0], truncated[i, j, 0])))
-        else:
-            not_done = wp.float(wp.unot(terminated[i, j, 0]))
+        not_done = wp.float(wp.unot(wp.add(terminated[i, j, 0], truncated[i, j, 0])))
         if i < memory_size - 1:
             advantage = (
                 rewards[i, j, 0]
@@ -478,7 +474,6 @@ class PPO(Agent):
                 last_values,
                 self.cfg.discount_factor,
                 self.cfg.gae_lambda,
-                int(self.cfg.time_limit_bootstrap),
                 values.shape[0],
             ],
             device=self.device,

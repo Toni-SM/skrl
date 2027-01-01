@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   until the next call to `add_samples`
 
 ### Fixed
+- Stop GAE at truncations in non-recurrent on-policy agents and multi-agents even when time-limit bootstrapping is disabled
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
 
 ### Removed

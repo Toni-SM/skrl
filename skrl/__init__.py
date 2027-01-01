@@ -176,7 +176,7 @@ class _Config(object):
         class JAX(object):
             def __init__(self) -> None:
                 """JAX configuration."""
-                self._key: np.ndarray | jax.Array = np.array([0, 0], dtype=np.uint32)
+                self._key: int | np.ndarray | jax.Array = 0
                 self._key_count = 0  # number of keys generated from the current key (see `generate_key`)
                 self._uncommitted_key: jax.Array | None = None  # uncommitted copy of the key (see `generate_key`)
                 self._fold_in: Any = None  # compiled function (see `generate_key`)
@@ -282,7 +282,7 @@ class _Config(object):
             @device.setter
             def device(self, device: str | jax.Device) -> None:
                 self._device = device
-                if not isinstance(self._key, np.ndarray):
+                if not isinstance(self._key, (int, np.ndarray)):
                     self._key = self._uncommit_key(self._key)
                 self._uncommitted_key = None
 
@@ -290,7 +290,7 @@ class _Config(object):
             def key(self) -> jax.Array:
                 """Pseudo-random number generator (PRNG) key.
 
-                Key is formatted as 32-bit unsigned integer and the default device is used.
+                Numeric seeds use the configured random implementation. Arrays retain their full key data.
 
                 .. note::
 
@@ -298,13 +298,16 @@ class _Config(object):
                     Setting this property restarts the sequence of keys returned by :py:meth:`generate_key`. Therefore,
                     set it (e.g.: seed) once, before creating the models and noises.
                 """
-                if isinstance(self._key, np.ndarray):
+                if isinstance(self._key, (int, np.ndarray)):
                     try:
                         import jax
 
                         # evaluate eagerly to avoid storing a tracer if the key is first read under JIT
                         with jax.ensure_compile_time_eval(), jax.default_device(self.device):
-                            self._key = jax.random.PRNGKey(self._key[1])
+                            if isinstance(self._key, int):
+                                self._key = jax.random.PRNGKey(self._key)
+                            else:
+                                self._key = jax.numpy.asarray(self._key)
                     except ImportError:
                         pass
                 return self._key
@@ -314,7 +317,7 @@ class _Config(object):
                 if isinstance(value, (np.integer, np.floating)):
                     value = value.item()  # out-of-range Python scalars raise an exception instead of wrapping around
                 if isinstance(value, (int, float)):
-                    value = np.array([0, value], dtype=np.uint32)
+                    value = np.asarray(value, dtype=np.uint32).item()
                 self._key = value
                 self._uncommitted_key = None
                 self._key_count = 0

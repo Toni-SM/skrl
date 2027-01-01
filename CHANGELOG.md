@@ -23,6 +23,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - Fix TRPO accepting backtracking steps with insufficient surrogate improvement
+- Fix PyTorch RNN on-policy agents bootstrapping twice at truncated steps when `time_limit_bootstrap` is enabled
 
 ### Removed
 - Remove the internal `_tensor_<name>` properties from memories. Use the `get_tensor_by_name` method instead

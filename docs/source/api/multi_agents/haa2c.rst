@@ -145,6 +145,14 @@ Usage
                     :start-after: [start-haa2c-torch]
                     :end-before: [end-haa2c-torch]
 
+            .. group-tab:: |_4| |jax| |_4|
+
+                .. literalinclude:: ../../snippets/multi_agents_basic_usage.py
+                    :language: python
+                    :emphasize-lines: 2
+                    :start-after: [start-haa2c-jax]
+                    :end-before: [end-haa2c-jax]
+
 |
 
 Configuration and hyperparameters
@@ -173,7 +181,7 @@ Configuration and hyperparameters
       - .. centered:: |_4| |warp| |_4|
     * - ``HAA2C_CFG``
       - :py:class:`~skrl.multi_agents.torch.haa2c.HAA2C_CFG`
-      -
+      - :py:class:`~skrl.multi_agents.jax.haa2c.HAA2C_CFG`
       -
 
 |
@@ -274,7 +282,7 @@ Support for advanced features is described in the following table:
     * - Shared model
       - Value shared by all the agents
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
     * - RNN support
       - \-
@@ -289,7 +297,7 @@ Support for advanced features is described in the following table:
     * - Distributed
       - Single Program Multi Data (SPMD) multi-GPU
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
 
 |
@@ -316,6 +324,30 @@ PyTorch
     :members:
 
 .. autoclass:: skrl.multi_agents.torch.haa2c.HAA2C
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+|
+
+JAX
+^^^
+
+.. automodule:: skrl.multi_agents.jax.haa2c
+.. autosummary::
+    :nosignatures:
+
+    HAA2C_CFG
+    HAA2C
+
+.. autoclass:: skrl.multi_agents.jax.haa2c.HAA2C_CFG
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+.. autoclass:: skrl.multi_agents.jax.haa2c.HAA2C
     :undoc-members:
     :show-inheritance:
     :inherited-members:

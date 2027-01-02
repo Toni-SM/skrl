@@ -118,6 +118,14 @@ Usage
                     :start-after: [start-maddpg-torch]
                     :end-before: [end-maddpg-torch]
 
+            .. group-tab:: |_4| |jax| |_4|
+
+                .. literalinclude:: ../../snippets/multi_agents_basic_usage.py
+                    :language: python
+                    :emphasize-lines: 2
+                    :start-after: [start-maddpg-jax]
+                    :end-before: [end-maddpg-jax]
+
 |
 
 Configuration and hyperparameters
@@ -132,7 +140,7 @@ Configuration and hyperparameters
       - .. centered:: |_4| |warp| |_4|
     * - ``MADDPG_CFG``
       - :py:class:`~skrl.multi_agents.torch.maddpg.MADDPG_CFG`
-      -
+      - :py:class:`~skrl.multi_agents.jax.maddpg.MADDPG_CFG`
       -
 
 .. note::
@@ -213,7 +221,8 @@ under the argument :literal:`models`.
 The critic (and target critic) is centralized: it takes the joint action of all the agents (the agents' actions
 concatenated in the order of the possible agents) as :literal:`inputs["taken_actions"]`, and the environment state as
 :literal:`inputs["states"]`. Therefore, it must be built with the joint action space of all the agents, which is
-computed from the agents' action spaces by :py:func:`~skrl.utils.spaces.torch.compute_joint_space`, e.g.:
+computed from the agents' action spaces by :py:func:`~skrl.utils.spaces.torch.compute_joint_space`
+(or :py:func:`~skrl.utils.spaces.jax.compute_joint_space` for JAX), e.g.:
 
 .. code-block:: python
 
@@ -264,7 +273,7 @@ Support for advanced features is described in the following table:
     * - Shared model
       - Critic shared by all the agents
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
     * - RNN support
       - \-
@@ -279,7 +288,7 @@ Support for advanced features is described in the following table:
     * - Distributed
       - Single Program Multi Data (SPMD) multi-GPU
       - .. centered:: :math:`\blacksquare`
-      - .. centered:: :math:`\square`
+      - .. centered:: :math:`\blacksquare`
       - .. centered:: :math:`\square`
 
 |
@@ -306,6 +315,30 @@ PyTorch
     :members:
 
 .. autoclass:: skrl.multi_agents.torch.maddpg.MADDPG
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+|
+
+JAX
+^^^
+
+.. automodule:: skrl.multi_agents.jax.maddpg
+.. autosummary::
+    :nosignatures:
+
+    MADDPG_CFG
+    MADDPG
+
+.. autoclass:: skrl.multi_agents.jax.maddpg.MADDPG_CFG
+    :undoc-members:
+    :show-inheritance:
+    :inherited-members:
+    :members:
+
+.. autoclass:: skrl.multi_agents.jax.maddpg.MADDPG
     :undoc-members:
     :show-inheritance:
     :inherited-members:

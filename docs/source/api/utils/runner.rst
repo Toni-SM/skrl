@@ -71,7 +71,7 @@ Usage
                 .. literalinclude:: ../../snippets/runner.txt
                     :language: yaml
                     :start-after: [start-cfg-multi-agent-yaml]
-                    :end-before: [end-cfg-agent-yaml]
+                    :end-before: [end-cfg-multi-agent-yaml]
 
     .. group-tab:: |_4| |warp| |_4|
 
